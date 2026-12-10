@@ -12,66 +12,48 @@ You need: a Raspberry Pi 3, 4 or 5 (or any always-on Linux machine) with Raspber
 
 ---
 
-## 1. Install Node.js and the code
+## 1. Install with one command
+
+On the Pi, as your normal user (not root):
 
 ```bash
-# On the Pi
-sudo apt update && sudo apt install -y git curl
-curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
-sudo apt install -y nodejs
-
-git clone https://github.com/Slamonu/medtrack.git ~/medtrack
-cd ~/medtrack
-npm install
-npm run build          # builds the web app into web/dist (the server serves it)
+curl -fsSL https://raw.githubusercontent.com/Slamonu/medtrack/main/deploy/pi/install.sh | bash
 ```
 
-## 2. Configure the server
+This takes a few minutes. It:
+
+- installs git and Node.js 22,
+- downloads the code to `~/medtrack` and builds the app,
+- creates `server/.env` with new push keys and a random `ACCESS_TOKEN` (printed at the end: you'll type it into the app),
+- starts the server with systemd, so it restarts by itself after crashes and reboots,
+- turns on **automatic updates from GitHub** (next section).
+
+You can run it again at any time: it keeps your `server/.env` and data. Check it's up with `curl http://localhost:8787/api/health`. Server log: `journalctl -u medtrack -f`.
+
+`ALLOWED_ORIGINS` can stay as it is: the app and the API share one address, so no CORS is needed. To add WhatsApp alerts, see [whatsapp.md](whatsapp.md). After editing `server/.env`, run `sudo systemctl restart medtrack`.
+
+## 2. Automatic updates
+
+The Pi follows the `main` branch of the GitHub repo by itself. Every 5 minutes a systemd timer (`medtrack-update.timer`) runs [`deploy/pi/update.sh`](../deploy/pi/update.sh), which:
+
+1. checks GitHub for new commits on `main` (the repo is public, so no keys or logins are needed on the Pi),
+2. if there are any, installs packages, runs the type check and the tests, and builds the app,
+3. restarts the server and waits for it to answer `/api/health`,
+4. if **any** step fails, goes back to the version that was running and restarts it, so a bad commit can't take your reminders down. It won't retry that commit, and it updates again on the next push.
+
+So a push to GitHub is live on the Pi within about 5 minutes. `server/.env` and the server's data are never touched by updates.
 
 ```bash
-cp server/.env.example server/.env
-npm run vapid          # paste the two printed keys into server/.env
-nano server/.env
+journalctl -u medtrack-update -f              # see what the updater did
+sudo systemctl start medtrack-update          # check for an update right now
+systemctl list-timers medtrack-update         # when it runs next
+bash ~/medtrack/deploy/pi/update.sh --force   # rebuild, even the current or a failed commit
+sudo systemctl disable --now medtrack-update.timer   # turn auto-updates off
 ```
 
-Set at least:
+Don't edit the code on the Pi itself: each update resets it to what's on GitHub. Make changes on GitHub instead.
 
-```
-VAPID_SUBJECT=mailto:you@example.com
-ACCESS_TOKEN=<a long random string: run  openssl rand -hex 24>
-```
-
-`ALLOWED_ORIGINS` can stay as it is: the app and the API share one address, so no CORS is needed. To add WhatsApp alerts, see [whatsapp.md](whatsapp.md).
-
-## 3. Keep it running with systemd
-
-```bash
-sudo tee /etc/systemd/system/medtrack.service >/dev/null <<UNIT
-[Unit]
-Description=MedTrack reminder server
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-User=$USER
-WorkingDirectory=$HOME/medtrack/server
-ExecStart=/usr/bin/npm start
-Restart=always
-RestartSec=5
-
-[Install]
-WantedBy=multi-user.target
-UNIT
-
-sudo systemctl daemon-reload
-sudo systemctl enable --now medtrack
-systemctl status medtrack          # should say "active (running)"
-curl http://localhost:8787/api/health
-```
-
-Logs: `journalctl -u medtrack -f`.
-
-## 4. Give it a public HTTPS address with Tailscale Funnel
+## 3. Give it a public HTTPS address with Tailscale Funnel
 
 [Tailscale Funnel](https://tailscale.com/docs/features/tailscale-funnel) gives the Pi a free `https://<name>.<tailnet>.ts.net` address with a real certificate. Nothing on your router needs to change.
 
@@ -86,29 +68,23 @@ tailscale funnel status            # shows your public https://… address
 
 Alternatives if you prefer: Cloudflare Tunnel (needs a domain on Cloudflare) or a router port-forward with Caddy and a dynamic-DNS name.
 
-## 5. Monitoring (strongly recommended)
+## 4. Monitoring (strongly recommended)
 
 A Pi at home can lose power or internet. Use a free "dead man's switch" monitor such as [healthchecks.io](https://healthchecks.io):
 
 1. Create a check with a **period of 5 minutes** and a **grace time of 10 minutes**.
-2. Put its ping URL in `HEARTBEAT_URL` in `server/.env`, then `sudo systemctl restart medtrack`.
+2. Put its ping URL in `HEARTBEAT_URL` in `server/.env` (`nano ~/medtrack/server/.env`), then `sudo systemctl restart medtrack`.
 3. Have it alert you somewhere you'll see on your phone.
 
 The server pings every 5 minutes while its reminder loop runs. If the pings stop, you're told instead of quietly missing reminders.
 
-## 6. Connect your phone
+## 5. Connect your phone
 
 1. On your Android phone, open your `https://….ts.net` address in Chrome, then **⋮ → Add to Home screen / Install app**.
 2. Open MedTrack from the home screen → **Settings**. The server URL is already filled in with the same address. Enter your `ACCESS_TOKEN`, then **Save settings**.
 3. Press **Turn on reminders**, allow notifications, then **Send test**.
 4. In Android **Settings → Apps → Chrome → Battery**, choose **Unrestricted**. In Chrome's notification settings, allow MedTrack's notifications (and optionally let them override Do Not Disturb).
 5. Add a medication due in two minutes with a 1-minute grace period, close the app, and watch the full sequence arrive.
-
-## Updating
-
-```bash
-cd ~/medtrack && git pull && npm install && npm run build && sudo systemctl restart medtrack
-```
 
 ## Backups
 

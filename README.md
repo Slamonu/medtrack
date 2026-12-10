@@ -87,7 +87,7 @@ docker build -f server/Dockerfile -t medtrack-server .
 docker run -d --restart unless-stopped -p 8787:8787 --env-file server/.env -v medtrack-data:/data medtrack-server
 ```
 
-A step-by-step guide for running everything on a Raspberry Pi at home (systemd, free HTTPS with Tailscale Funnel, monitoring) is in [docs/hosting.md](docs/hosting.md). The server can also serve the built web app itself (`STATIC_DIR`), so the app and API share one address.
+A step-by-step guide for running everything on a Raspberry Pi at home is in [docs/hosting.md](docs/hosting.md): one install command, automatic updates whenever `main` changes on GitHub (with tests and automatic rollback), free HTTPS with Tailscale Funnel, and monitoring. The server also serves the built web app itself (`STATIC_DIR`), so the app and API share one address.
 
 Set `ALLOWED_ORIGINS` to your app's URL, and consider setting `ACCESS_TOKEN` (then enter the same token in the app's Settings) so only you can register devices.
 
