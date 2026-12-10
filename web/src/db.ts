@@ -1,0 +1,133 @@
+import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
+import {
+  DEFAULT_REMINDER_SETTINGS,
+  type DoseLog,
+  type DoseStatus,
+  type Medication,
+  type ReminderSettings,
+} from '@medtrack/shared';
+
+/** Everything is stored on the device in IndexedDB. Used by both the app and the service worker. */
+
+export interface AppSettings extends ReminderSettings {
+  /** Push reminders via the reminder server are turned on for this device. */
+  pushEnabled: boolean;
+  /** Base URL of the reminder server, e.g. https://reminders.example.com */
+  serverUrl: string;
+  /** Optional shared secret configured on the server. */
+  accessToken: string;
+  /** Send medication names to the server so notifications can name them. Off by default. */
+  shareNames: boolean;
+}
+
+export const DEFAULT_SETTINGS: AppSettings = {
+  ...DEFAULT_REMINDER_SETTINGS,
+  pushEnabled: false,
+  serverUrl: import.meta.env.VITE_REMINDER_SERVER_URL ?? '',
+  accessToken: '',
+  shareNames: false,
+};
+
+interface MedDB extends DBSchema {
+  meds: { key: string; value: Medication };
+  logs: { key: string; value: DoseLog; indexes: { byDate: string } };
+  kv: { key: string; value: unknown };
+}
+
+let dbPromise: Promise<IDBPDatabase<MedDB>> | undefined;
+
+export function db() {
+  dbPromise ??= openDB<MedDB>('medtrack', 1, {
+    upgrade(d) {
+      d.createObjectStore('meds', { keyPath: 'id' });
+      d.createObjectStore('logs', { keyPath: 'key' }).createIndex('byDate', 'date');
+      d.createObjectStore('kv');
+    },
+  });
+  return dbPromise;
+}
+
+export async function getMeds(): Promise<Medication[]> {
+  const meds = await (await db()).getAll('meds');
+  return meds.sort((a, b) => a.name.localeCompare(b.name));
+}
+export async function putMed(med: Medication) {
+  await (await db()).put('meds', med);
+}
+export async function deleteMed(id: string) {
+  await (await db()).delete('meds', id);
+}
+
+export async function getLogsBetween(fromDate: string, toDate: string): Promise<DoseLog[]> {
+  return (await db()).getAllFromIndex('logs', 'byDate', IDBKeyRange.bound(fromDate, toDate));
+}
+export async function getAllLogs(): Promise<DoseLog[]> {
+  return (await db()).getAll('logs');
+}
+export async function setLog(key: string, medId: string, date: string, time: string, status: DoseStatus) {
+  const log: DoseLog = { key, medId, date, time, status, loggedAt: new Date().toISOString() };
+  await (await db()).put('logs', log);
+  return log;
+}
+export async function clearLog(key: string) {
+  await (await db()).delete('logs', key);
+}
+
+export async function getSettings(): Promise<AppSettings> {
+  const stored = (await (await db()).get('kv', 'settings')) as Partial<AppSettings> | undefined;
+  return { ...DEFAULT_SETTINGS, ...stored };
+}
+export async function saveSettings(s: AppSettings) {
+  await (await db()).put('kv', s, 'settings');
+}
+
+/** Random, unguessable id for this install. Acts as the device's identity on the reminder server. */
+export async function getDeviceId(): Promise<string> {
+  const d = await db();
+  let id = (await d.get('kv', 'deviceId')) as string | undefined;
+  if (!id) {
+    const bytes = crypto.getRandomValues(new Uint8Array(24));
+    id = btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    await d.put('kv', id, 'deviceId');
+  }
+  return id;
+}
+
+export interface ExportFile {
+  app: 'medtrack';
+  version: 1;
+  exportedAt: string;
+  medications: Medication[];
+  logs: DoseLog[];
+}
+
+export async function exportAll(): Promise<ExportFile> {
+  return {
+    app: 'medtrack',
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    medications: await getMeds(),
+    logs: await getAllLogs(),
+  };
+}
+
+export async function importAll(data: ExportFile) {
+  if (data?.app !== 'medtrack' || !Array.isArray(data.medications) || !Array.isArray(data.logs)) {
+    throw new Error('This file is not a MedTrack export.');
+  }
+  const d = await db();
+  const tx = d.transaction(['meds', 'logs'], 'readwrite');
+  for (const m of data.medications) await tx.objectStore('meds').put(m);
+  for (const l of data.logs) await tx.objectStore('logs').put(l);
+  await tx.done;
+}
+
+export async function wipeAll() {
+  const d = await db();
+  const tx = d.transaction(['meds', 'logs', 'kv'], 'readwrite');
+  await Promise.all([tx.objectStore('meds').clear(), tx.objectStore('logs').clear(), tx.objectStore('kv').clear()]);
+  await tx.done;
+}
+
+/** Lets the service worker tell open app windows that data changed. */
+export const CHANGE_CHANNEL = 'medtrack-changes';

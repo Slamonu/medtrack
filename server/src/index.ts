@@ -1,0 +1,164 @@
+import cors from 'cors';
+import express, { type NextFunction, type Request, type Response } from 'express';
+import webpush from 'web-push';
+import { collectDue, prune } from './scheduler';
+import { Store, type DeviceRecord } from './store';
+import { isDeviceId, parseSync } from './validate';
+
+const {
+  VAPID_PUBLIC_KEY,
+  VAPID_PRIVATE_KEY,
+  VAPID_SUBJECT = 'mailto:admin@example.com',
+  PORT = '8787',
+  ALLOWED_ORIGINS = 'http://localhost:5173',
+  DATA_FILE = './data/store.json',
+  ACCESS_TOKEN = '',
+  TICK_SECONDS = '60',
+  HEARTBEAT_URL = '',
+} = process.env;
+
+if (!VAPID_PUBLIC_KEY || !VAPID_PRIVATE_KEY) {
+  console.error('Missing VAPID keys. Run `npm run vapid` and put them in server/.env');
+  process.exit(1);
+}
+webpush.setVapidDetails(VAPID_SUBJECT, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY);
+
+const store = new Store(DATA_FILE);
+await store.load();
+
+const app = express();
+app.disable('x-powered-by');
+app.use(
+  cors({
+    origin: ALLOWED_ORIGINS.split(',').map((s) => s.trim()).filter(Boolean),
+    allowedHeaders: ['Content-Type', 'Authorization'],
+  }),
+);
+app.use(express.json({ limit: '200kb' }));
+
+function auth(req: Request, res: Response, next: NextFunction) {
+  if (!ACCESS_TOKEN) return next();
+  if (req.get('Authorization') === `Bearer ${ACCESS_TOKEN}`) return next();
+  res.status(401).json({ error: 'unauthorised' });
+}
+
+app.get('/api/health', (_req, res) => {
+  res.json({ ok: true, tokenRequired: Boolean(ACCESS_TOKEN) });
+});
+
+app.get('/api/vapid-public-key', (_req, res) => {
+  res.json({ publicKey: VAPID_PUBLIC_KEY });
+});
+
+/** Register or update a device: its push subscription, schedule and recent logs. */
+app.put('/api/devices', auth, async (req, res) => {
+  const parsed = parseSync(req.body);
+  if (typeof parsed === 'string') return res.status(400).json({ error: parsed });
+  const prev = store.get(parsed.deviceId);
+  // The app is the source of truth for logs: replace the server's set with the app's.
+  const now = new Date().toISOString();
+  const logged: Record<string, string> = {};
+  for (const k of parsed.loggedKeys) logged[k] = prev?.logged[k] ?? now;
+  const record: DeviceRecord = {
+    deviceId: parsed.deviceId,
+    subscription: parsed.subscription,
+    timezone: parsed.timezone,
+    settings: parsed.settings,
+    schedule: parsed.schedule,
+    logged,
+    notified: prev?.notified ?? {},
+    updatedAt: now,
+  };
+  prune(record, Date.now());
+  await store.put(record);
+  res.json({ ok: true });
+});
+
+/** Mark a dose as logged (taken or skipped) so escalations stop. */
+app.post('/api/devices/:id/logs', auth, async (req, res) => {
+  const device = isDeviceId(req.params.id) ? store.get(req.params.id) : undefined;
+  if (!device) return res.status(404).json({ error: 'unknown device' });
+  const { key, logged } = req.body ?? {};
+  if (typeof key !== 'string' || key.length > 100) return res.status(400).json({ error: 'invalid key' });
+  if (logged === false) delete device.logged[key];
+  else device.logged[key] = new Date().toISOString();
+  await store.save();
+  res.json({ ok: true });
+});
+
+/** Forget a device completely. */
+app.delete('/api/devices/:id', auth, async (req, res) => {
+  if (isDeviceId(req.params.id)) await store.remove(req.params.id);
+  res.status(204).end();
+});
+
+/** Send a test notification. */
+app.post('/api/devices/:id/test', auth, async (req, res) => {
+  const device = isDeviceId(req.params.id) ? store.get(req.params.id) : undefined;
+  if (!device) return res.status(404).json({ error: 'unknown device' });
+  const ok = await send(device, {
+    kind: 'due',
+    doseKey: 'test',
+    medId: 'test',
+    level: 0,
+    title: 'Test notification',
+    body: 'Reminders are working on this device.',
+  });
+  res.status(ok ? 200 : 502).json({ ok });
+});
+
+async function send(device: DeviceRecord, message: unknown): Promise<boolean> {
+  try {
+    await webpush.sendNotification(device.subscription, JSON.stringify(message), {
+      TTL: 60 * 60,
+      urgency: 'high',
+    });
+    return true;
+  } catch (err) {
+    const status = (err as { statusCode?: number }).statusCode;
+    if (status === 404 || status === 410) {
+      console.warn(`Subscription for ${device.deviceId.slice(0, 6)}… expired; removing device.`);
+      await store.remove(device.deviceId);
+    } else {
+      console.error('Push failed', status ?? err);
+    }
+    return false;
+  }
+}
+
+let lastHeartbeat = 0;
+/** Optional dead-man's switch: ping a monitor (e.g. healthchecks.io) so you're told if the server stops. */
+async function heartbeat(now: number) {
+  if (!HEARTBEAT_URL || now - lastHeartbeat < 5 * 60_000) return;
+  lastHeartbeat = now;
+  await fetch(HEARTBEAT_URL, { signal: AbortSignal.timeout(10_000) }).catch((e) =>
+    console.warn('Heartbeat failed', e instanceof Error ? e.message : e),
+  );
+}
+
+let ticking = false;
+async function tick() {
+  if (ticking) return;
+  ticking = true;
+  try {
+    const now = Date.now();
+    let changed = false;
+    for (const device of store.all()) {
+      for (const { message } of collectDue(device, now)) {
+        changed = true;
+        await send(device, message);
+      }
+    }
+    if (changed) await store.save();
+    await heartbeat(now);
+  } finally {
+    ticking = false;
+  }
+}
+
+setInterval(() => void tick().catch((e) => console.error('tick failed', e)), Number(TICK_SECONDS) * 1000);
+void tick();
+
+app.listen(Number(PORT), () => {
+  console.log(`MedTrack reminder server listening on http://localhost:${PORT}`);
+});

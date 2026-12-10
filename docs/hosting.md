@@ -29,7 +29,7 @@ Point a DNS **A record** for your subdomain at the VM's public IP, and open port
 ```bash
 git clone <your-repo-url> medtrack && cd medtrack
 cp server/.env.example server/.env
-docker run --rm -v "$PWD":/app -w /app node:22-alpine sh -c "npm ci --workspace server && npm run vapid"
+docker run --rm -v "$PWD":/app -w /app node:22-alpine sh -c "npm install --workspace server && npm run vapid"
 ```
 
 Paste the printed keys into `server/.env`, then set:

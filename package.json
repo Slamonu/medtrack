@@ -1,0 +1,23 @@
+{
+  "name": "medtrack",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Mobile-first PWA for personal medication tracking with escalation reminders.",
+  "license": "MIT",
+  "workspaces": ["shared", "web", "server"],
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "dev": "npm run dev --workspace web & npm run dev --workspace server; wait",
+    "dev:web": "npm run dev --workspace web",
+    "dev:server": "npm run dev --workspace server",
+    "build": "npm run build --workspace web",
+    "start:server": "npm run start --workspace server",
+    "vapid": "npm run vapid --workspace server",
+    "test": "vitest run",
+    "typecheck": "tsc -p shared && tsc -p server && tsc -p web"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.0",
+    "vitest": "^3.0.0"
+  }
+}
