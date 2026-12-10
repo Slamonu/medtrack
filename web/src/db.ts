@@ -23,7 +23,8 @@ export interface AppSettings extends ReminderSettings {
 export const DEFAULT_SETTINGS: AppSettings = {
   ...DEFAULT_REMINDER_SETTINGS,
   pushEnabled: false,
-  serverUrl: import.meta.env.VITE_REMINDER_SERVER_URL ?? '',
+  // Defaults to the site's own address, which is right when the reminder server also serves the app.
+  serverUrl: import.meta.env.VITE_REMINDER_SERVER_URL || (typeof location !== 'undefined' ? location.origin : ''),
   accessToken: '',
   shareNames: false,
 };

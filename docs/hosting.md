@@ -1,116 +1,128 @@
-# Hosting the reminder server so it never sleeps
+# Running MedTrack on a Raspberry Pi
 
-Escalation reminders only work while the server is running. If it stops, **nothing tells your phone**, so this guide focuses on three things:
+Escalation reminders only work while the server is running. If it stops, **nothing tells your phone**, so this guide sets up three things:
 
-1. a host that runs 24/7 (not a free tier that spins down idle apps),
-2. HTTPS (browsers require it for Web Push),
-3. a monitor that alerts you if the server goes down.
+1. the server running 24/7 on a Raspberry Pi, restarting by itself after crashes and reboots,
+2. a public HTTPS address (browsers require HTTPS for Web Push), without opening ports on your router,
+3. a monitor that alerts you if the Pi or the server goes down.
 
-Pick **one** of the two setups below. Both use Docker so updates are one command.
+The Pi serves both the app and the reminder API from the same address, so there's one URL to remember.
+
+You need: a Raspberry Pi 3, 4 or 5 (or any always-on Linux machine) with Raspberry Pi OS 64-bit, connected to your home network.
 
 ---
 
-## Option A: a small cloud VM (recommended)
-
-Any always-on Linux VM works: a cheap VPS from any provider, or a cloud "always free" VM if your provider offers one. 1 vCPU and 512 MB RAM is plenty. You also need a domain or subdomain you can point at it (e.g. `reminders.example.com`).
-
-### 1. Prepare the VM
+## 1. Install Node.js and the code
 
 ```bash
-# On the VM (Debian/Ubuntu)
-sudo apt update && sudo apt install -y docker.io docker-compose-plugin git
-sudo usermod -aG docker $USER   # log out and back in afterwards
+# On the Pi
+sudo apt update && sudo apt install -y git curl
+curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
+sudo apt install -y nodejs
+
+git clone https://github.com/Slamonu/medtrack.git ~/medtrack
+cd ~/medtrack
+npm install
+npm run build          # builds the web app into web/dist (the server serves it)
 ```
 
-Point a DNS **A record** for your subdomain at the VM's public IP, and open ports **80** and **443** in the provider's firewall.
-
-### 2. Get the code and configure it
+## 2. Configure the server
 
 ```bash
-git clone <your-repo-url> medtrack && cd medtrack
 cp server/.env.example server/.env
-docker run --rm -v "$PWD":/app -w /app node:22-alpine sh -c "npm install --workspace server && npm run vapid"
+npm run vapid          # paste the two printed keys into server/.env
+nano server/.env
 ```
 
-Paste the printed keys into `server/.env`, then set:
+Set at least:
 
 ```
 VAPID_SUBJECT=mailto:you@example.com
-ALLOWED_ORIGINS=https://<where-your-app-is-hosted>
-ACCESS_TOKEN=<a long random string, e.g. from: openssl rand -hex 24>
-HEARTBEAT_URL=<from step 4, optional for now>
+ACCESS_TOKEN=<a long random string: run  openssl rand -hex 24>
 ```
 
-### 3. Run it behind HTTPS
+`ALLOWED_ORIGINS` can stay as it is: the app and the API share one address, so no CORS is needed. To add WhatsApp alerts, see [whatsapp.md](whatsapp.md).
 
-Create `docker-compose.yml` in the repo root:
-
-```yaml
-services:
-  server:
-    build: { context: ., dockerfile: server/Dockerfile }
-    env_file: server/.env
-    volumes: [medtrack-data:/data]
-    restart: unless-stopped
-  caddy:
-    image: caddy:2
-    ports: ["80:80", "443:443"]
-    command: caddy reverse-proxy --from reminders.example.com --to server:8787
-    volumes: [caddy-data:/data]
-    restart: unless-stopped
-volumes:
-  medtrack-data:
-  caddy-data:
-```
-
-Replace `reminders.example.com` with your subdomain, then:
+## 3. Keep it running with systemd
 
 ```bash
-docker compose up -d --build
-curl https://reminders.example.com/api/health   # → {"ok":true,...}
+sudo tee /etc/systemd/system/medtrack.service >/dev/null <<UNIT
+[Unit]
+Description=MedTrack reminder server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=$USER
+WorkingDirectory=$HOME/medtrack/server
+ExecStart=/usr/bin/npm start
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+sudo systemctl daemon-reload
+sudo systemctl enable --now medtrack
+systemctl status medtrack          # should say "active (running)"
+curl http://localhost:8787/api/health
 ```
 
-Caddy gets and renews the HTTPS certificate automatically. `restart: unless-stopped` brings everything back after a reboot.
+Logs: `journalctl -u medtrack -f`.
 
-### Updating
+## 4. Give it a public HTTPS address with Tailscale Funnel
+
+[Tailscale Funnel](https://tailscale.com/docs/features/tailscale-funnel) gives the Pi a free `https://<name>.<tailnet>.ts.net` address with a real certificate. Nothing on your router needs to change.
 
 ```bash
-git pull && docker compose up -d --build
+curl -fsSL https://tailscale.com/install.sh | sh
+sudo tailscale up                  # open the printed link and sign in (free personal plan)
+sudo tailscale funnel --bg 8787    # follow the link it prints if Funnel needs enabling
+tailscale funnel status            # shows your public https://… address
 ```
 
----
+`--bg` keeps the Funnel configured across reboots. Check `tailscale funnel --help` if the flags have changed.
 
-## Option B: a Raspberry Pi or home server, with Cloudflare Tunnel
+Alternatives if you prefer: Cloudflare Tunnel (needs a domain on Cloudflare) or a router port-forward with Caddy and a dynamic-DNS name.
 
-Good if you already have a device that's always on at home. Cloudflare Tunnel gives you HTTPS without opening ports on your router. It needs a free Cloudflare account and a domain managed by Cloudflare.
+## 5. Monitoring (strongly recommended)
 
-1. Install Docker on the device and follow **steps 2** above.
-2. Start the server: `docker build -f server/Dockerfile -t medtrack-server . && docker run -d --name medtrack --restart unless-stopped -p 127.0.0.1:8787:8787 --env-file server/.env -v medtrack-data:/data medtrack-server`
-3. In the Cloudflare dashboard, create a tunnel (Zero Trust → Networks → Tunnels), run the `cloudflared` install command it shows on the device, and add a public hostname such as `reminders.example.com` → `http://localhost:8787`.
-4. Check `https://reminders.example.com/api/health`.
-
-Downsides: a power or internet cut at home stops reminders, so the monitor in step 4 matters even more.
-
----
-
-## 4. Monitoring (strongly recommended)
-
-Use a free "dead man's switch" monitor such as [healthchecks.io](https://healthchecks.io):
+A Pi at home can lose power or internet. Use a free "dead man's switch" monitor such as [healthchecks.io](https://healthchecks.io):
 
 1. Create a check with a **period of 5 minutes** and a **grace time of 10 minutes**.
-2. Copy its ping URL into `HEARTBEAT_URL` in `server/.env` and restart the server.
-3. Set the check to alert you by email, or better, a channel you'll see on your phone.
+2. Put its ping URL in `HEARTBEAT_URL` in `server/.env`, then `sudo systemctl restart medtrack`.
+3. Have it alert you somewhere you'll see on your phone.
 
-The server pings that URL every 5 minutes while its reminder loop is running. If the pings stop, you're told, instead of quietly missing reminders.
+The server pings every 5 minutes while its reminder loop runs. If the pings stop, you're told instead of quietly missing reminders.
 
-## 5. Connect your phone
+## 6. Connect your phone
 
-1. Open the web app on your Android phone in Chrome, then **⋮ → Add to Home screen / Install app**.
-2. Open MedTrack from the home screen → **Settings → Reminder server**: enter `https://reminders.example.com` and the `ACCESS_TOKEN`, then **Save settings**.
-3. Press **Turn on reminders** and allow notifications, then **Send test**.
-4. In Android **Settings → Apps → Chrome → Battery**, choose **Unrestricted**, and in Chrome's notification settings make sure MedTrack's notifications are allowed (optionally allow them to override Do Not Disturb).
-5. Add a medication due in two minutes, with a grace period of 1 minute, and leave the app closed to see the full sequence arrive.
+1. On your Android phone, open your `https://….ts.net` address in Chrome, then **⋮ → Add to Home screen / Install app**.
+2. Open MedTrack from the home screen → **Settings**. The server URL is already filled in with the same address. Enter your `ACCESS_TOKEN`, then **Save settings**.
+3. Press **Turn on reminders**, allow notifications, then **Send test**.
+4. In Android **Settings → Apps → Chrome → Battery**, choose **Unrestricted**. In Chrome's notification settings, allow MedTrack's notifications (and optionally let them override Do Not Disturb).
+5. Add a medication due in two minutes with a 1-minute grace period, close the app, and watch the full sequence arrive.
+
+## Updating
+
+```bash
+cd ~/medtrack && git pull && npm install && npm run build && sudo systemctl restart medtrack
+```
 
 ## Backups
 
-The server only stores schedules and recent notification state, and the phone re-sends everything on the next sync, so losing the server's data is not serious. Your actual history lives on the phone: use **Settings → Export backup** now and then.
+The server only stores schedules and recent notification state, and the phone re-sends everything on its next sync, so losing the Pi's data isn't serious. Your history lives on the phone: use **Settings → Export backup** now and then.
+
+---
+
+## Other hosts
+
+Any always-on Linux machine works the same way. A Docker image is also available:
+
+```bash
+docker build -f server/Dockerfile -t medtrack-server .
+docker run -d --restart unless-stopped -p 8787:8787 --env-file server/.env -v medtrack-data:/data medtrack-server
+```
+
+(The Docker image runs only the API. Host `web/dist` separately, or build it into the image.)

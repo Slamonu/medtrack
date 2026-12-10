@@ -18,6 +18,8 @@ export interface DeviceRecord {
   /** doseKey -> notification state. Pruned after a few days. */
   notified: Record<string, NotifyState>;
   updatedAt: string;
+  /** Push subscription was rejected as expired; only WhatsApp alerts are sent until the app re-syncs. */
+  pushGone?: boolean;
 }
 
 interface StoreShape {

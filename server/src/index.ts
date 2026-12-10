@@ -1,9 +1,12 @@
 import cors from 'cors';
 import express, { type NextFunction, type Request, type Response } from 'express';
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
 import webpush from 'web-push';
 import { collectDue, prune } from './scheduler';
 import { Store, type DeviceRecord } from './store';
 import { isDeviceId, parseSync } from './validate';
+import { sendWhatsApp, wantsWhatsApp, whatsAppConfigFromEnv, whatsAppText } from './whatsapp';
 
 const {
   VAPID_PUBLIC_KEY,
@@ -15,6 +18,7 @@ const {
   ACCESS_TOKEN = '',
   TICK_SECONDS = '60',
   HEARTBEAT_URL = '',
+  STATIC_DIR = '../web/dist',
 } = process.env;
 
 if (!VAPID_PUBLIC_KEY || !VAPID_PRIVATE_KEY) {
@@ -22,6 +26,9 @@ if (!VAPID_PUBLIC_KEY || !VAPID_PRIVATE_KEY) {
   process.exit(1);
 }
 webpush.setVapidDetails(VAPID_SUBJECT, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY);
+
+const whatsApp = whatsAppConfigFromEnv(process.env);
+if (whatsApp.provider !== 'none') console.log(`WhatsApp backup alerts on (${whatsApp.provider}).`);
 
 const store = new Store(DATA_FILE);
 await store.load();
@@ -107,7 +114,15 @@ app.post('/api/devices/:id/test', auth, async (req, res) => {
   res.status(ok ? 200 : 502).json({ ok });
 });
 
+// Serve the built web app from the same server (handy on a Raspberry Pi: one URL, no CORS setup).
+const staticDir = resolve(STATIC_DIR);
+if (STATIC_DIR && existsSync(resolve(staticDir, 'index.html'))) {
+  app.use(express.static(staticDir, { index: 'index.html' }));
+  console.log(`Serving the web app from ${staticDir}`);
+}
+
 async function send(device: DeviceRecord, message: unknown): Promise<boolean> {
+  if (device.pushGone) return false;
   try {
     await webpush.sendNotification(device.subscription, JSON.stringify(message), {
       TTL: 60 * 60,
@@ -117,8 +132,14 @@ async function send(device: DeviceRecord, message: unknown): Promise<boolean> {
   } catch (err) {
     const status = (err as { statusCode?: number }).statusCode;
     if (status === 404 || status === 410) {
-      console.warn(`Subscription for ${device.deviceId.slice(0, 6)}… expired; removing device.`);
-      await store.remove(device.deviceId);
+      if (whatsApp.provider === 'none') {
+        console.warn(`Subscription for ${device.deviceId.slice(0, 6)}… expired; removing device.`);
+        await store.remove(device.deviceId);
+      } else {
+        // Keep the schedule so escalations still reach WhatsApp until the app re-syncs.
+        console.warn(`Subscription for ${device.deviceId.slice(0, 6)}… expired; using WhatsApp only.`);
+        device.pushGone = true;
+      }
     } else {
       console.error('Push failed', status ?? err);
     }
@@ -146,7 +167,12 @@ async function tick() {
     for (const device of store.all()) {
       for (const { message } of collectDue(device, now)) {
         changed = true;
-        await send(device, message);
+        const pushed = await send(device, message);
+        if (wantsWhatsApp(whatsApp, message, !pushed)) {
+          await sendWhatsApp(whatsApp, whatsAppText(message)).catch((e) =>
+            console.error('WhatsApp alert failed', e instanceof Error ? e.message : e),
+          );
+        }
       }
     }
     if (changed) await store.save();

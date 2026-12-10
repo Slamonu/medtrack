@@ -16,6 +16,7 @@ Works on phones (installable to the Home Screen) and in desktop browsers.
   2. an alert once the **grace period** passes without the dose being logged,
   3. repeated every *N* minutes up to a maximum you choose.
   Escalation alerts stay on screen until handled, vibrate insistently on Android, and have a **Mark as taken** button.
+- **WhatsApp backup alerts** (optional): escalations can also go to WhatsApp, via the free CallMeBot service or Meta's official Cloud API. See [docs/whatsapp.md](docs/whatsapp.md).
 - **Private by default**: medications and history live only in your browser (IndexedDB). The reminder server only receives dose *times* and an opaque id per medication. Names are sent only if you tick "Show medication names in notifications".
 - Export/import a JSON backup, and delete everything from Settings.
 - Offline-capable, light and dark mode, no data or accounts hardcoded anywhere.
@@ -71,6 +72,7 @@ To pre-fill the server URL, copy `web/.env.example` to `web/.env`.
 | `npm run build` | Production build of the web app into `web/dist` |
 | `npm run start:server` | Starts the reminder server |
 | `npm run vapid` | Generates VAPID keys for Web Push |
+| `npm run whatsapp:test --workspace server` | Sends a test WhatsApp message with the configured provider |
 
 ## Deploying
 
@@ -85,7 +87,7 @@ docker build -f server/Dockerfile -t medtrack-server .
 docker run -d --restart unless-stopped -p 8787:8787 --env-file server/.env -v medtrack-data:/data medtrack-server
 ```
 
-Step-by-step guides for always-on hosting are in [docs/hosting.md](docs/hosting.md).
+A step-by-step guide for running everything on a Raspberry Pi at home (systemd, free HTTPS with Tailscale Funnel, monitoring) is in [docs/hosting.md](docs/hosting.md). The server can also serve the built web app itself (`STATIC_DIR`), so the app and API share one address.
 
 Set `ALLOWED_ORIGINS` to your app's URL, and consider setting `ACCESS_TOKEN` (then enter the same token in the app's Settings) so only you can register devices.
 
@@ -101,6 +103,9 @@ Set `ALLOWED_ORIGINS` to your app's URL, and consider setting `ACCESS_TOKEN` (th
 | `ACCESS_TOKEN` | empty | Optional shared secret required by the API |
 | `TICK_SECONDS` | `60` | How often to check for overdue doses |
 | `HEARTBEAT_URL` | empty | Pinged every 5 min while healthy, so a monitor can alert you if the server stops |
+| `STATIC_DIR` | `../web/dist` | Built web app to serve from the same address (ignored if missing) |
+| `WHATSAPP_PROVIDER` | `none` | `callmebot` or `meta` for WhatsApp backup alerts, see [docs/whatsapp.md](docs/whatsapp.md) |
+| `WHATSAPP_FROM_LEVEL` | `1` | First escalation number that also goes to WhatsApp |
 
 ## How reminders work
 
@@ -131,7 +136,7 @@ web/      the PWA (React), service worker in web/src/sw.ts
 
 ## Roadmap ideas
 
-- Caregiver escalation: after the last push alert, notify a second person (email, SMS or Telegram).
+- Caregiver escalation: after the last push alert, notify a second person on WhatsApp (possible today with the Meta provider).
 - A dedicated high-importance notification channel hint and louder repeat pattern for escalations (within what browsers allow).
 - Encrypted multi-device sync.
 - Refill tracking and low-stock reminders.
