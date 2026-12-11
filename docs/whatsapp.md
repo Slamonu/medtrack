@@ -39,7 +39,7 @@ The official route. It's more reliable, but setup takes longer and messages cost
 - **Setup outline**:
   1. Create a Meta developer app with the WhatsApp product ([get started guide](https://developers.facebook.com/documentation/business-messaging/whatsapp/get-started)). You get a phone number ID and can use Meta's test number.
   2. Add your own WhatsApp number as a recipient.
-  3. Create a **utility** message template, e.g. name `dose_alert`, body `{{1}}`, and wait for approval.
+  3. Create a **utility** message template, e.g. name `dose_alert`, body `*Medication reminder:* {{1}}`, language English (`en`), and wait for approval. MedTrack fills `{{1}}` with the alert text (one variable only).
   4. Create a permanent access token (a system user token). The temporary token expires after 24 hours.
   5. In `server/.env`:
      ```
@@ -50,7 +50,17 @@ The official route. It's more reliable, but setup takes longer and messages cost
      META_WA_TEMPLATE=dose_alert
      META_WA_LANGUAGE=en
      ```
-  6. `cd server && npm run whatsapp:test`.
+  6. Using Meta's test number? On **WhatsApp > API Setup**, press **Send message** once (it sends the `hello_world` template to your phone). Until then the test number can answer `133010 Account not registered`.
+
+     Using your own business number? Register it with the Cloud API once, or sends fail with error `133010 Account not registered`. Pick a 6-digit PIN (it becomes the number's two-step verification PIN; if the number already has one, use that):
+     ```
+     cd server && set -a && . ./.env && set +a
+     curl -s -X POST "https://graph.facebook.com/v23.0/$META_WA_PHONE_NUMBER_ID/register" \
+       -H "Authorization: Bearer $META_WA_TOKEN" -H "Content-Type: application/json" \
+       -d '{"messaging_product":"whatsapp","pin":"<6 digits>"}'
+     ```
+     It answers `{"success":true}`.
+  7. `cd server && npm run whatsapp:test`, then `sudo systemctl restart medtrack`.
 
 This route can also message a caregiver's number (add theirs as `META_WA_TO`).
 
