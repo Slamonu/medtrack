@@ -59,6 +59,43 @@ export function whatsAppText(msg: PushMessage): string {
   return `MedTrack: ${msg.title}. ${msg.body}`;
 }
 
+/**
+ * The text that fills {{1}} in the Meta template. The template already starts with its own
+ * heading (e.g. "Medication reminder:"), so the "MedTrack:" prefix is dropped, and Meta
+ * rejects parameters with newlines, tabs or more than four spaces in a row.
+ */
+export function metaTemplateParam(text: string): string {
+  return text
+    .replace(/^MedTrack:\s*/, '')
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/ {2,}/g, ' ')
+    .trim()
+    .slice(0, 1000);
+}
+
+/** Plain-language hints for the Cloud API errors people hit while setting up. */
+const META_HINTS: Record<number, string> = {
+  190: 'the access token is invalid or expired; use a permanent system user token',
+  100: 'a request parameter is wrong; often META_WA_PHONE_NUMBER_ID (use the phone number ID, not the phone number)',
+  131030: 'your number is not in the test number\'s allowed recipient list; add it in the Meta app (WhatsApp > API Setup)',
+  133010: 'the business phone number is not registered with the Cloud API yet; see docs/whatsapp.md (register the number)',
+  132000: 'the template has a different number of {{n}} variables than MedTrack sends (it sends one)',
+  132001: 'no template with this name and language; check META_WA_TEMPLATE and META_WA_LANGUAGE',
+  132018: 'the message text has characters Meta does not allow in a parameter',
+  131042: 'a payment problem on the Meta business account',
+};
+
+function metaError(status: number, body: string): Error {
+  let code: number | undefined;
+  try {
+    code = (JSON.parse(body) as { error?: { code?: number } }).error?.code;
+  } catch {
+    // not JSON
+  }
+  const hint = code !== undefined && META_HINTS[code] ? ` Hint: ${META_HINTS[code]}.` : '';
+  return new Error(`WhatsApp Cloud API failed (${status}${code ? `, code ${code}` : ''}): ${body.slice(0, 300)}${hint}`);
+}
+
 type Fetch = typeof fetch;
 
 export async function sendWhatsApp(cfg: WhatsAppConfig, text: string, fetchImpl: Fetch = fetch): Promise<void> {
@@ -90,10 +127,10 @@ export async function sendWhatsApp(cfg: WhatsAppConfig, text: string, fetchImpl:
         template: {
           name: cfg.template,
           language: { code: cfg.language },
-          components: [{ type: 'body', parameters: [{ type: 'text', text }] }],
+          components: [{ type: 'body', parameters: [{ type: 'text', text: metaTemplateParam(text) }] }],
         },
       }),
     },
   );
-  if (!res.ok) throw new Error(`WhatsApp Cloud API failed (${res.status}): ${(await res.text()).slice(0, 300)}`);
+  if (!res.ok) throw metaError(res.status, await res.text());
 }
