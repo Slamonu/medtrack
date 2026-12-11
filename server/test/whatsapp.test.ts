@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { PushMessage } from '@medtrack/shared';
-import { sendWhatsApp, wantsWhatsApp, whatsAppConfigFromEnv, whatsAppText } from '../src/whatsapp';
+import { metaTemplateParam, sendWhatsApp, wantsWhatsApp, whatsAppConfigFromEnv, whatsAppText } from '../src/whatsapp';
 
 const esc = (level: number): PushMessage => ({
   kind: 'escalation', doseKey: 'm|2026-01-01|08:00', medId: 'm', level,
@@ -56,5 +56,16 @@ describe('sending', () => {
     const [url, init] = f.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toContain('/123/messages');
     expect(JSON.parse(String(init.body)).template.components[0].parameters[0].text).toBe('hello');
+  });
+  it('fills the template with clean text, without the MedTrack prefix', () => {
+    expect(metaTemplateParam(whatsAppText(esc(1)))).toBe('Not logged yet: your medication. Scheduled for 08:00 (1 h ago). Tap to log it.');
+    expect(metaTemplateParam('a\n\tb     c')).toBe('a b c');
+  });
+  it('explains common Cloud API errors', async () => {
+    const cfg = whatsAppConfigFromEnv({
+      WHATSAPP_PROVIDER: 'meta', META_WA_TOKEN: 't', META_WA_PHONE_NUMBER_ID: '123', META_WA_TO: '351000000000', META_WA_TEMPLATE: 'dose_alert',
+    });
+    const f = vi.fn(async () => new Response(JSON.stringify({ error: { code: 132001, message: 'Template name does not exist' } }), { status: 404 }));
+    await expect(sendWhatsApp(cfg, 'x', f as unknown as typeof fetch)).rejects.toThrow(/code 132001.*META_WA_TEMPLATE/);
   });
 });
