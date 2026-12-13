@@ -1,5 +1,14 @@
 import { addDays, toServerSchedule, type SyncPayload } from '@medtrack/shared';
-import { getDeviceId, getLogsBetween, getMeds, getSettings, type AppSettings } from './db';
+import {
+  ackLogReports,
+  getDeviceId,
+  getLogsBetween,
+  getMeds,
+  getPendingLogs,
+  getSettings,
+  recordSync,
+  type AppSettings,
+} from './db';
 import { deviceTimeZone, today } from './dates';
 
 export type PushSupport = 'supported' | 'needs-install' | 'unsupported';
@@ -72,6 +81,8 @@ export async function syncNow(override?: AppSettings): Promise<void> {
   const reg = await navigator.serviceWorker.ready;
   const sub = await reg.pushManager.getSubscription();
   if (!sub) throw new Error('This device is not subscribed to notifications.');
+  // Everything queued now is covered by this full sync (the server replaces its logs with ours).
+  const pending = await getPendingLogs();
   const t = today();
   const logs = await getLogsBetween(addDays(t, -2), addDays(t, 1));
   const payload: SyncPayload = {
@@ -87,14 +98,28 @@ export async function syncNow(override?: AppSettings): Promise<void> {
     schedule: toServerSchedule(await getMeds(), settings.shareNames),
     loggedKeys: logs.map((l) => l.key),
   };
-  await api(settings, '/api/devices', { method: 'PUT', body: JSON.stringify(payload) });
+  try {
+    await api(settings, '/api/devices', { method: 'PUT', body: JSON.stringify(payload) });
+  } catch (e) {
+    const err = e instanceof TypeError
+      ? new Error('Couldn’t reach the reminder server. Check your connection and that Tailscale is on.')
+      : e;
+    await recordSync(err);
+    throw err;
+  }
+  await ackLogReports(pending);
+  await recordSync();
 }
 
 let timer: ReturnType<typeof setTimeout> | undefined;
 let pending = false;
+const RETRY_MS = 60_000;
 
-/** Debounced sync; remembers failures and retries when the app comes back online or into view. */
-export function scheduleSync() {
+/**
+ * Debounced sync. On failure it keeps retrying every minute while the app is open, and again
+ * when the app comes back online or into view, because the server keeps reminding until it hears.
+ */
+export function scheduleSync(delay = 800) {
   pending = true;
   clearTimeout(timer);
   timer = setTimeout(async () => {
@@ -103,8 +128,9 @@ export function scheduleSync() {
       pending = false;
     } catch (e) {
       console.warn('Sync failed, will retry', e);
+      scheduleSync(RETRY_MS);
     }
-  }, 800);
+  }, delay);
 }
 
 if (typeof window !== 'undefined') {
