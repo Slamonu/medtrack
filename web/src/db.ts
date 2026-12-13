@@ -1,6 +1,9 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import {
+  ackLogs,
   DEFAULT_REMINDER_SETTINGS,
+  queueLog,
+  type PendingLogs,
   type DoseLog,
   type DoseStatus,
   type Medication,
@@ -70,6 +73,9 @@ export async function setLog(key: string, medId: string, date: string, time: str
   await (await db()).put('logs', log);
   return log;
 }
+export async function getLog(key: string): Promise<DoseLog | undefined> {
+  return (await db()).get('logs', key);
+}
 export async function clearLog(key: string) {
   await (await db()).delete('logs', key);
 }
@@ -80,6 +86,43 @@ export async function getSettings(): Promise<AppSettings> {
 }
 export async function saveSettings(s: AppSettings) {
   await (await db()).put('kv', s, 'settings');
+}
+
+/** Logs saved here that the reminder server hasn't confirmed yet (see shared/src/sync.ts). */
+export async function getPendingLogs(): Promise<PendingLogs> {
+  return ((await (await db()).get('kv', 'pendingLogs')) as PendingLogs | undefined) ?? {};
+}
+async function updatePendingLogs(fn: (p: PendingLogs) => PendingLogs) {
+  const tx = (await db()).transaction('kv', 'readwrite');
+  const current = ((await tx.store.get('pendingLogs')) as PendingLogs | undefined) ?? {};
+  await tx.store.put(fn(current), 'pendingLogs');
+  await tx.done;
+}
+export const queueLogReport = (key: string, logged: boolean) =>
+  updatePendingLogs((p) => queueLog(p, key, logged));
+export const ackLogReports = (confirmed: PendingLogs) => updatePendingLogs((p) => ackLogs(p, confirmed));
+
+/** Outcome of the last contact with the reminder server. */
+export interface SyncStatus {
+  lastOkAt?: string;
+  lastErrorAt?: string;
+  lastError?: string;
+}
+export async function getSyncStatus(): Promise<SyncStatus> {
+  return ((await (await db()).get('kv', 'syncStatus')) as SyncStatus | undefined) ?? {};
+}
+export async function recordSync(error?: unknown) {
+  const d = await db();
+  const prev = ((await d.get('kv', 'syncStatus')) as SyncStatus | undefined) ?? {};
+  const now = new Date().toISOString();
+  const next: SyncStatus = error === undefined
+    ? { lastOkAt: now }
+    : { ...prev, lastErrorAt: now, lastError: error instanceof Error ? error.message : String(error) };
+  await d.put('kv', next, 'syncStatus');
+  // Tell open windows (and the app itself) to redraw the status, without triggering another sync.
+  const ch = new BroadcastChannel(CHANGE_CHANNEL);
+  ch.postMessage({ type: 'sync-status' });
+  ch.close();
 }
 
 /** Random, unguessable id for this install. Acts as the device's identity on the reminder server. */
