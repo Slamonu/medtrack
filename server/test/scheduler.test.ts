@@ -36,6 +36,21 @@ describe('collectDue', () => {
     expect(collectDue(d, at('2026-01-15T09:00:00Z'))).toEqual([]);
   });
 
+  it('sends nothing for a dose logged before its scheduled time', () => {
+    // Taken early at 07:30 Lisbon time for the 08:00 dose (Lisbon = UTC in January).
+    const d = device({ logged: { 'm1|2026-01-15|08:00': '2026-01-15T07:30:00.000Z' } });
+    for (const iso of ['2026-01-15T07:30:00Z', '2026-01-15T08:00:00Z', '2026-01-15T09:00:00Z', '2026-01-15T09:30:00Z']) {
+      expect(collectDue(d, at(iso))).toEqual([]);
+    }
+  });
+
+  it('stops escalating as soon as a log arrives mid-sequence', () => {
+    const d = device();
+    expect(collectDue(d, at('2026-01-15T09:00:00Z')).map((o) => o.message.kind)).toEqual(['escalation']);
+    d.logged['m1|2026-01-15|08:00'] = '2026-01-15T09:10:00.000Z';
+    expect(collectDue(d, at('2026-01-15T09:30:00Z'))).toEqual([]);
+  });
+
   it('does not reveal names unless the user shared them', () => {
     const [anon] = collectDue(device(), at('2026-01-15T08:00:00Z'));
     expect(anon.message.body).not.toMatch(/undefined/);
