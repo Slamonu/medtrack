@@ -1,6 +1,16 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
-import { addDays, type DoseLog, type Medication } from '@medtrack/shared';
-import { CHANGE_CHANNEL, DEFAULT_SETTINGS, getLogsBetween, getMeds, getSettings, type AppSettings } from './db';
+import { addDays, type DoseLog, type Medication, type PendingLogs } from '@medtrack/shared';
+import {
+  CHANGE_CHANNEL,
+  DEFAULT_SETTINGS,
+  getLogsBetween,
+  getMeds,
+  getPendingLogs,
+  getSettings,
+  getSyncStatus,
+  type AppSettings,
+  type SyncStatus,
+} from './db';
 import { today } from './dates';
 import { scheduleSync } from './push';
 
@@ -11,6 +21,9 @@ interface AppData {
   meds: Medication[];
   logs: Map<string, DoseLog>;
   settings: AppSettings;
+  /** Logs the reminder server hasn't confirmed yet: it may still send reminders for these doses. */
+  pendingLogs: PendingLogs;
+  syncStatus: SyncStatus;
   /** Reload from IndexedDB and (optionally) push changes to the reminder server. */
   refresh: (opts?: { sync?: boolean }) => Promise<void>;
 }
@@ -23,23 +36,30 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
     meds: [],
     logs: new Map(),
     settings: DEFAULT_SETTINGS,
+    pendingLogs: {},
+    syncStatus: {},
   });
 
   const refresh = useCallback(async (opts?: { sync?: boolean }) => {
     const t = today();
-    const [meds, logs, settings] = await Promise.all([
+    const [meds, logs, settings, pendingLogs, syncStatus] = await Promise.all([
       getMeds(),
       getLogsBetween(addDays(t, -HISTORY_DAYS), addDays(t, 1)),
       getSettings(),
+      getPendingLogs(),
+      getSyncStatus(),
     ]);
-    setState({ ready: true, meds, logs: new Map(logs.map((l) => [l.key, l])), settings });
+    setState({ ready: true, meds, logs: new Map(logs.map((l) => [l.key, l])), settings, pendingLogs, syncStatus });
     if (opts?.sync) scheduleSync();
   }, []);
 
   useEffect(() => {
     void refresh();
     const ch = new BroadcastChannel(CHANGE_CHANNEL);
-    ch.onmessage = () => void refresh({ sync: true });
+    // Data changed elsewhere (e.g. "Mark as taken" on a notification): reload and sync.
+    // A sync-status message only needs a redraw; syncing on it would loop.
+    ch.onmessage = (e: MessageEvent<{ type?: string }>) =>
+      void refresh({ sync: e.data?.type !== 'sync-status' });
     return () => ch.close();
   }, [refresh]);
 
