@@ -2,7 +2,8 @@
 import { cleanupOutdatedCaches, createHandlerBoundToURL, precacheAndRoute } from 'workbox-precaching';
 import { NavigationRoute, registerRoute } from 'workbox-routing';
 import { parseDoseKey, type PushMessage } from '@medtrack/shared';
-import { CHANGE_CHANNEL, getDeviceId, getSettings, setLog } from './db';
+import { CHANGE_CHANNEL, getLog, setLog } from './db';
+import { reportLog } from './report';
 
 declare const self: ServiceWorkerGlobalScope;
 
@@ -38,7 +39,28 @@ self.addEventListener('push', (event) => {
     data: msg,
     actions: isDose ? [{ action: 'taken', title: 'Mark as taken' }, { action: 'open', title: 'Open' }] : [],
   };
-  event.waitUntil(self.registration.showNotification(msg.title, options));
+  event.waitUntil(
+    (async () => {
+      // Already logged on this device (e.g. taken early) but the server didn't know yet:
+      // don't alarm, tell the server now so the escalations (and WhatsApp alerts) stop.
+      const log = isDose ? await getLog(msg.doseKey).catch(() => undefined) : undefined;
+      if (log) {
+        const delivered = await reportLog(msg.doseKey, true);
+        // Chrome requires a visible notification for every push, so show a quiet one.
+        await self.registration.showNotification('Dose already logged', {
+          body: delivered
+            ? `MedTrack had a reminder for a dose you already logged at ${new Date(log.loggedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}. The reminder server is now up to date.`
+            : 'You already logged this dose, but the reminder server can’t be reached, so you may get more reminders. Open MedTrack when you’re connected (check Tailscale).',
+          icon: 'icons/icon-192.png',
+          badge: 'icons/icon-192.png',
+          tag: msg.doseKey,
+          silent: true,
+        });
+        return;
+      }
+      await self.registration.showNotification(msg.title, options);
+    })(),
+  );
 });
 
 self.addEventListener('notificationclick', (event) => {
@@ -63,14 +85,6 @@ async function markTaken(key: string) {
   if (!parsed) return;
   await setLog(key, parsed.medId, parsed.date, parsed.time, 'taken');
   new BroadcastChannel(CHANGE_CHANNEL).postMessage({ type: 'logs-changed' });
-  const settings = await getSettings();
-  if (!settings.serverUrl) return;
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-  if (settings.accessToken) headers.Authorization = `Bearer ${settings.accessToken}`;
-  const id = await getDeviceId();
-  await fetch(`${settings.serverUrl.replace(/\/+$/, '')}/api/devices/${id}/logs`, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({ key, logged: true }),
-  }).catch(() => undefined); // The next app sync will catch up.
+  // Queued and retried if the server can't be reached right now.
+  await reportLog(key, true);
 }
