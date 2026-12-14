@@ -1,13 +1,16 @@
 import { useState } from 'react';
 import { addDays, dosesOn, type DoseInstance, type DoseStatus } from '@medtrack/shared';
 import { clearLog, setLog } from '../db';
+import { reportLog } from '../report';
 import { deviceTimeZone, formatDate, formatTime, today } from '../dates';
 import { useAppData, useNow } from '../store';
+import { syncNow } from '../push';
 
 type DoseState = DoseStatus | 'upcoming' | 'due' | 'overdue';
 
 export function TodayView() {
-  const { meds, logs, settings, refresh } = useAppData();
+  const { meds, logs, settings, pendingLogs, syncStatus, refresh } = useAppData();
+  const [retrying, setRetrying] = useState(false);
   const now = useNow();
   const [date, setDate] = useState(today());
   const isToday = date === today();
@@ -25,8 +28,27 @@ export function TodayView() {
   async function mark(d: DoseInstance, status: DoseStatus | null) {
     if (status) await setLog(d.key, d.medId, d.date, d.time, status);
     else await clearLog(d.key);
+    await refresh();
+    // Tell the server right away (not just in the debounced full sync), so it stops reminding.
+    await reportLog(d.key, status !== null);
     await refresh({ sync: true });
   }
+
+  async function retry() {
+    setRetrying(true);
+    try {
+      await syncNow().catch(() => undefined);
+      await refresh();
+    } finally {
+      setRetrying(false);
+    }
+  }
+
+  const unsent = Object.keys(pendingLogs).length;
+  const failing = Boolean(
+    syncStatus.lastErrorAt && (!syncStatus.lastOkAt || syncStatus.lastErrorAt > syncStatus.lastOkAt),
+  );
+  const showSyncWarning = settings.pushEnabled && (unsent > 0 || failing);
 
   const done = doses.filter((d) => logs.get(d.key)?.status === 'taken').length;
 
@@ -57,6 +79,19 @@ export function TodayView() {
             <div className="progress-bar" style={{ width: `${(done / doses.length) * 100}%` }} />
             <span>{done} of {doses.length} taken</span>
           </div>
+          {showSyncWarning && (
+            <div className="notice notice-error" role="alert">
+              <strong>
+                {unsent > 0
+                  ? 'The reminder server hasn’t received your latest log yet, so you may still get reminders for it.'
+                  : 'The reminder server can’t be reached, so reminders may be out of date.'}
+              </strong>{' '}
+              {syncStatus.lastError ?? ''} Retrying every minute while MedTrack is open.{' '}
+              <button className="link-btn" onClick={retry} disabled={retrying}>
+                {retrying ? 'Retrying…' : 'Retry now'}
+              </button>
+            </div>
+          )}
           {!settings.pushEnabled && isToday && (
             <a className="notice" href="#/settings">
               Reminders are off. Turn them on in Settings to be alerted when a dose is missed.
