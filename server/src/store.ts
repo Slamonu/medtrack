@@ -20,6 +20,10 @@ export interface DeviceRecord {
   updatedAt: string;
   /** Push subscription was rejected as expired; only WhatsApp alerts are sent until the app re-syncs. */
   pushGone?: boolean;
+  /** Last time the phone reached the server (sync, log or ping). Missing on older records: use updatedAt. */
+  lastSeenAt?: string;
+  /** When the last "can't reach your phone" alert went out. */
+  silentAlertAt?: string;
 }
 
 interface StoreShape {

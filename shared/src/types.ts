@@ -80,7 +80,8 @@ export interface PushSubscriptionJSONLike {
 }
 
 export interface PushMessage {
-  kind: 'due' | 'escalation';
+  /** 'connection': the server hasn't heard from the phone for a long time (not about one dose). */
+  kind: 'due' | 'escalation' | 'connection';
   doseKey: string;
   medId: string;
   title: string;

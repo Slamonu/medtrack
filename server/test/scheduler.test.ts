@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_REMINDER_SETTINGS } from '@medtrack/shared';
-import { collectDue, prune } from '../src/scheduler';
+import { collectDue, formatWhen, prune, silentPhoneAlert } from '../src/scheduler';
 import type { DeviceRecord } from '../src/store';
 
 function device(over: Partial<DeviceRecord> = {}): DeviceRecord {
@@ -62,5 +62,51 @@ describe('collectDue', () => {
     const d = device({ logged: { 'm1|2026-01-01|08:00': 'x', 'm1|2026-01-15|08:00': 'x' } });
     prune(d, at('2026-01-15T12:00:00Z'));
     expect(Object.keys(d.logged)).toEqual(['m1|2026-01-15|08:00']);
+  });
+});
+
+describe('silent phone', () => {
+  const H = 60 * 60_000;
+
+  it('adds a note to escalations only when the phone has been quiet past the threshold', () => {
+    const recent = device({ lastSeenAt: '2026-01-15T06:00:00.000Z' });
+    const [fresh] = collectDue(recent, at('2026-01-15T09:00:00Z'));
+    expect(fresh.message.kind).toBe('escalation');
+    expect(fresh.message.body).not.toMatch(/hasn't heard/);
+
+    const quiet = device({ lastSeenAt: '2026-01-14T22:05:00.000Z' });
+    const [late] = collectDue(quiet, at('2026-01-15T09:00:00Z'));
+    expect(late.message.body).toContain("MedTrack hasn't heard from your phone since Wed 14 Jan 22:05.");
+    expect(late.message.body).not.toMatch(/[\r\n]/);
+
+    // The due-time reminder is unchanged.
+    const [due] = collectDue(device({ lastSeenAt: '2026-01-14T22:05:00.000Z' }), at('2026-01-15T08:00:00Z'));
+    expect(due.message.body).not.toMatch(/hasn't heard/);
+  });
+
+  it('falls back to updatedAt and respects a custom threshold', () => {
+    const d = device({ updatedAt: '2026-01-15T07:00:00.000Z' });
+    expect(collectDue(d, at('2026-01-15T09:00:00Z'), 1 * H)[0].message.body).toMatch(/hasn't heard/);
+  });
+
+  it('sends a connection alert after 24 h, at most once a day', () => {
+    const d = device({ lastSeenAt: '2026-01-10T12:00:00.000Z' });
+    expect(silentPhoneAlert(d, at('2026-01-11T11:59:00Z'))).toBeUndefined();
+    const first = silentPhoneAlert(d, at('2026-01-11T12:01:00Z'));
+    expect(first).toMatchObject({ kind: 'connection', doseKey: 'connection', level: 0 });
+    expect(first!.body).toContain('since Sat 10 Jan 12:00');
+    expect(silentPhoneAlert(d, at('2026-01-11T18:00:00Z'))).toBeUndefined();
+    expect(silentPhoneAlert(d, at('2026-01-12T12:00:00Z'))).toBeUndefined();
+    expect(silentPhoneAlert(d, at('2026-01-12T12:01:00Z'))?.kind).toBe('connection');
+  });
+
+  it('never alerts while the phone checks in', () => {
+    const d = device({ lastSeenAt: '2026-01-11T10:00:00.000Z' });
+    expect(silentPhoneAlert(d, at('2026-01-11T12:00:00Z'))).toBeUndefined();
+    expect(silentPhoneAlert(device({ updatedAt: '' }), at('2026-01-11T12:00:00Z'))).toBeUndefined();
+  });
+
+  it('formats times in the device time zone', () => {
+    expect(formatWhen(at('2026-07-04T21:05:00Z'), 'Europe/Lisbon')).toBe('Sat 4 Jul 22:05');
   });
 });

@@ -51,3 +51,21 @@ export async function flushLogReports(): Promise<boolean> {
     return false;
   }
 }
+
+/**
+ * Tell the reminder server this phone can reach it (best effort, never throws).
+ * Lets the server notice when the phone has gone quiet, e.g. Tailscale switched off.
+ */
+export async function pingServer(signal?: AbortSignal): Promise<boolean> {
+  try {
+    const settings = await getSettings();
+    if (!settings.pushEnabled || !settings.serverUrl) return false;
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (settings.accessToken) headers.Authorization = `Bearer ${settings.accessToken}`;
+    const url = `${settings.serverUrl.replace(/\/+$/, '')}/api/devices/${await getDeviceId()}/seen`;
+    const r = await fetch(url, { method: 'POST', headers, body: '{}', signal: signal ?? AbortSignal.timeout(8_000) });
+    return r.ok;
+  } catch {
+    return false;
+  }
+}

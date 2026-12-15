@@ -3,7 +3,7 @@ import { cleanupOutdatedCaches, createHandlerBoundToURL, precacheAndRoute } from
 import { NavigationRoute, registerRoute } from 'workbox-routing';
 import { parseDoseKey, type PushMessage } from '@medtrack/shared';
 import { CHANGE_CHANNEL, getLog, setLog } from './db';
-import { reportLog } from './report';
+import { flushLogReports, pingServer, reportLog } from './report';
 
 declare const self: ServiceWorkerGlobalScope;
 
@@ -39,6 +39,9 @@ self.addEventListener('push', (event) => {
     data: msg,
     actions: isDose ? [{ action: 'taken', title: 'Mark as taken' }, { action: 'open', title: 'Open' }] : [],
   };
+  // Best effort and in parallel with the notification: send any queued logs and tell the
+  // server this phone can reach it, so it can warn when the phone goes quiet (Tailscale off).
+  event.waitUntil(checkIn());
   event.waitUntil(
     (async () => {
       // Already logged on this device (e.g. taken early) but the server didn't know yet:
@@ -79,6 +82,19 @@ self.addEventListener('notificationclick', (event) => {
     })(),
   );
 });
+
+async function checkIn(): Promise<void> {
+  const signal = AbortSignal.timeout(8_000);
+  try {
+    await Promise.race([
+      flushLogReports(),
+      new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true })),
+    ]);
+    await pingServer(signal);
+  } catch {
+    // Never let this affect the notification.
+  }
+}
 
 async function markTaken(key: string) {
   const parsed = parseDoseKey(key);

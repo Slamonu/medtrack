@@ -3,7 +3,7 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import webpush from 'web-push';
-import { collectDue, prune } from './scheduler';
+import { collectDue, prune, silentPhoneAlert } from './scheduler';
 import { Store, type DeviceRecord } from './store';
 import { isDeviceId, parseSync } from './validate';
 import { sendWhatsApp, wantsWhatsApp, whatsAppConfigFromEnv, whatsAppText } from './whatsapp';
@@ -18,6 +18,8 @@ const {
   ACCESS_TOKEN = '',
   TICK_SECONDS = '60',
   HEARTBEAT_URL = '',
+  SILENT_NOTE_HOURS = '6',
+  PHONE_SILENT_HOURS = '24',
   STATIC_DIR = '../web/dist',
 } = process.env;
 
@@ -26,6 +28,11 @@ if (!VAPID_PUBLIC_KEY || !VAPID_PRIVATE_KEY) {
   process.exit(1);
 }
 webpush.setVapidDetails(VAPID_SUBJECT, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY);
+
+const HOUR_MS = 60 * 60_000;
+const hours = (v: string, fallback: number) => (Number(v) > 0 ? Number(v) : fallback) * HOUR_MS;
+const silentNoteMs = hours(SILENT_NOTE_HOURS, 6);
+const silentAlertMs = hours(PHONE_SILENT_HOURS, 24);
 
 const whatsApp = whatsAppConfigFromEnv(process.env);
 if (whatsApp.provider !== 'none') console.log(`WhatsApp backup alerts on (${whatsApp.provider}).`);
@@ -75,6 +82,8 @@ app.put('/api/devices', auth, async (req, res) => {
     logged,
     notified: prev?.notified ?? {},
     updatedAt: now,
+    lastSeenAt: now,
+    silentAlertAt: prev?.silentAlertAt,
   };
   prune(record, Date.now());
   await store.put(record);
@@ -89,6 +98,16 @@ app.post('/api/devices/:id/logs', auth, async (req, res) => {
   if (typeof key !== 'string' || key.length > 100) return res.status(400).json({ error: 'invalid key' });
   if (logged === false) delete device.logged[key];
   else device.logged[key] = new Date().toISOString();
+  device.lastSeenAt = new Date().toISOString();
+  await store.save();
+  res.json({ ok: true });
+});
+
+/** The phone checking in (its service worker calls this when a push arrives). */
+app.post('/api/devices/:id/seen', auth, async (req, res) => {
+  const device = isDeviceId(req.params.id) ? store.get(req.params.id) : undefined;
+  if (!device) return res.status(404).json({ error: 'unknown device' });
+  device.lastSeenAt = new Date().toISOString();
   await store.save();
   res.json({ ok: true });
 });
@@ -165,7 +184,17 @@ async function tick() {
     const now = Date.now();
     let changed = false;
     for (const device of store.all()) {
-      for (const { message } of collectDue(device, now)) {
+      const silent = silentPhoneAlert(device, now, silentAlertMs);
+      if (silent) {
+        changed = true;
+        console.warn(`No contact from ${device.deviceId.slice(0, 6)}… for a long time; sending a connection alert.`);
+        await send(device, silent);
+        // Always on WhatsApp too: if the phone can't reach the server, push may not get through either.
+        await sendWhatsApp(whatsApp, whatsAppText(silent)).catch((e) =>
+          console.error('WhatsApp alert failed', e instanceof Error ? e.message : e),
+        );
+      }
+      for (const { message } of collectDue(device, now, silentNoteMs)) {
         changed = true;
         const pushed = await send(device, message);
         if (wantsWhatsApp(whatsApp, message, !pushed)) {

@@ -103,6 +103,8 @@ Set `ALLOWED_ORIGINS` to your app's URL, and consider setting `ACCESS_TOKEN` (th
 | `ACCESS_TOKEN` | empty | Optional shared secret required by the API |
 | `TICK_SECONDS` | `60` | How often to check for overdue doses |
 | `HEARTBEAT_URL` | empty | Pinged every 5 min while healthy, so a monitor can alert you if the server stops |
+| `SILENT_NOTE_HOURS` | `6` | Escalations mention it when the phone hasn't reached the server for this long |
+| `PHONE_SILENT_HOURS` | `24` | Send a daily "can't reach your phone" alert (push and WhatsApp) after this long |
 | `STATIC_DIR` | `../web/dist` | Built web app to serve from the same address (ignored if missing) |
 | `WHATSAPP_PROVIDER` | `none` | `callmebot` or `meta` for WhatsApp backup alerts, see [docs/whatsapp.md](docs/whatsapp.md) |
 | `WHATSAPP_FROM_LEVEL` | `1` | First escalation number that also goes to WhatsApp |

@@ -85,6 +85,11 @@ The server pings every 5 minutes while its reminder loop runs. If the pings stop
 3. Press **Turn on reminders**, allow notifications, then **Send test**.
 4. In Android **Settings → Apps → Chrome → Battery**, choose **Unrestricted**. In Chrome's notification settings, allow MedTrack's notifications (and optionally let them override Do Not Disturb).
 5. Add a medication due in two minutes with a 1-minute grace period, close the app, and watch the full sequence arrive.
+6. If the server is only on your tailnet, keep Tailscale on: in Android **Settings → Network & internet → VPN → Tailscale**, turn on **Always-on VPN**. While the phone can't reach the server, the doses you log stay on the phone and the server keeps sending reminders.
+
+### When the phone goes quiet
+
+The server notes the last time the phone reached it (a sync, a logged dose, or a check-in the app sends whenever a notification arrives). If that was more than `SILENT_NOTE_HOURS` (default 6) ago, escalations add "MedTrack hasn't heard from your phone since …". After `PHONE_SILENT_HOURS` (default 24) it sends a separate "MedTrack can't reach your phone" alert, by push and WhatsApp, at most once a day, until the phone reconnects.
 
 ## Backups
 
