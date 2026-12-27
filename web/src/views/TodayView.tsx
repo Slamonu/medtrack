@@ -6,10 +6,13 @@ import { deviceTimeZone, formatDate, formatTime, today } from '../dates';
 import { useAppData, useNow } from '../store';
 import { syncNow } from '../push';
 
+/** Warn on the Today screen when no backup has worked for this long. */
+const BACKUP_WARN_MS = 3 * 24 * 60 * 60_000;
+
 type DoseState = DoseStatus | 'upcoming' | 'due' | 'overdue';
 
 export function TodayView() {
-  const { meds, logs, settings, pendingLogs, syncStatus, refresh } = useAppData();
+  const { meds, logs, settings, pendingLogs, syncStatus, backupStatus, refresh } = useAppData();
   const [retrying, setRetrying] = useState(false);
   const now = useNow();
   const [date, setDate] = useState(today());
@@ -50,6 +53,11 @@ export function TodayView() {
   );
   const showSyncWarning = settings.pushEnabled && (unsent > 0 || failing);
 
+  // A day or two without a backup is normal (app not opened, phone away from home).
+  const showBackupWarning =
+    settings.autoBackup && Boolean(backupStatus.lastError) &&
+    now - Date.parse(backupStatus.lastOkAt ?? '') > BACKUP_WARN_MS;
+
   const done = doses.filter((d) => logs.get(d.key)?.status === 'taken').length;
 
   return (
@@ -79,6 +87,12 @@ export function TodayView() {
             <div className="progress-bar" style={{ width: `${(done / doses.length) * 100}%` }} />
             <span>{done} of {doses.length} taken</span>
           </div>
+          {showBackupWarning && (
+            <p className="notice">
+              No backup since {new Date(backupStatus.lastOkAt!).toLocaleDateString()}. {backupStatus.lastError}{' '}
+              <a href="#/settings">Open Settings</a>
+            </p>
+          )}
           {showSyncWarning && (
             <div className="notice notice-error" role="alert">
               <strong>

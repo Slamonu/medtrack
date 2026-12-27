@@ -93,7 +93,71 @@ The server notes the last time the phone reached it (a sync, a logged dose, or a
 
 ## Backups
 
-The server only stores schedules and recent notification state, and the phone re-sends everything on its next sync, so losing the Pi's data isn't serious. Your history lives on the phone: use **Settings → Export backup** now and then.
+Your medications and history live on the phone. The server normally stores only schedules and recent notification state, which the phone re-sends on its next sync, so losing the Pi's own data isn't serious. Losing the phone is.
+
+With **daily backups** on, the phone sends its full export to the server once a day and the server saves it on another drive, such as a USB stick. These files are plain JSON with your **medication names and full history**, so anyone holding the drive can read them. The access token is never included.
+
+### What is kept
+
+Per phone, in its own `phone-xxxxxxxx` folder:
+
+- one file a day for the last 7 days with a backup,
+- the last file of each of the previous 4 weeks (Monday to Sunday),
+- the last file of each of the previous 12 months.
+
+Old files are deleted only after a new one is saved, so if the phone stops sending, nothing expires. A phone never touches another phone's folder, and a phone with no data can't make a backup.
+
+A closed web app can't run on a timer, so the backup happens when you open MedTrack or when a reminder arrives. A day with neither, or with the server out of reach, has no file.
+
+### Set up the drive
+
+Find the drive. This only shows information:
+
+```bash
+lsblk -o NAME,SIZE,FSTYPE,LABEL,UUID,MOUNTPOINTS
+```
+
+USB sticks are usually `sda1`. If `MOUNTPOINTS` already shows a permanent path from `/etc/fstab`, use that path below and skip the mounting step. Paths under `/media/` usually only exist while someone is logged in to the desktop, so don't rely on them.
+
+To mount it at every boot, make a mount point and add **one** line to `/etc/fstab` (`sudo nano /etc/fstab`), with your drive's UUID. Nothing on the drive is erased. `nofail` lets the Pi boot without the drive.
+
+```bash
+sudo mkdir -p /mnt/medtrack-usb
+```
+
+```
+# FSTYPE vfat or exfat (1000 is your user's number: check with `id -u`)
+UUID=XXXX-XXXX  /mnt/medtrack-usb  vfat  nofail,uid=1000,gid=1000,umask=077  0  0
+# FSTYPE ext4
+UUID=xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx  /mnt/medtrack-usb  ext4  nofail  0  2
+```
+
+Mount it, make the backup folder, and check that your user can write to it:
+
+```bash
+sudo systemctl daemon-reload && sudo mount -a
+findmnt /mnt/medtrack-usb        # must show the drive; if it prints nothing, stop here
+sudo mkdir -p /mnt/medtrack-usb/medtrack
+sudo chown "$USER" /mnt/medtrack-usb/medtrack 2>/dev/null   # only matters on ext4
+touch /mnt/medtrack-usb/medtrack/test && rm /mnt/medtrack-usb/medtrack/test && echo "Writable"
+```
+
+Tell the server, then restart it:
+
+```bash
+printf '\nBACKUP_DIR=/mnt/medtrack-usb/medtrack\n' >> ~/medtrack/server/.env
+sudo systemctl restart medtrack
+```
+
+In the app, go to **Settings → Your data → Turn on daily backup**. It makes the first backup right away and only turns on if that worked.
+
+### If the drive is unplugged
+
+Reminders are not affected. The server checks that `BACKUP_DIR` exists and is on a different disk from the system, and refuses the backup otherwise, so files never end up on the SD card by mistake. The app shows the error in Settings, and on the Today screen after 3 days without a backup. After plugging the drive back in, run `sudo mount -a`.
+
+### Restore
+
+Copy the newest `medtrack-YYYY-MM-DD.json` from the drive to the phone and use **Settings → Import backup**. It adds to what's on the phone and offers to restore the reminder settings too. The access token has to be entered again.
 
 ---
 

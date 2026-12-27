@@ -3,14 +3,17 @@ import { addDays, type DoseLog, type Medication, type PendingLogs } from '@medtr
 import {
   CHANGE_CHANNEL,
   DEFAULT_SETTINGS,
+  getBackupStatus,
   getLogsBetween,
   getMeds,
   getPendingLogs,
   getSettings,
   getSyncStatus,
   type AppSettings,
+  type BackupStatus,
   type SyncStatus,
 } from './db';
+import { backupIfDue } from './backup';
 import { today } from './dates';
 import { scheduleSync } from './push';
 
@@ -24,6 +27,7 @@ interface AppData {
   /** Logs the reminder server hasn't confirmed yet: it may still send reminders for these doses. */
   pendingLogs: PendingLogs;
   syncStatus: SyncStatus;
+  backupStatus: BackupStatus;
   /** Reload from IndexedDB and (optionally) push changes to the reminder server. */
   refresh: (opts?: { sync?: boolean }) => Promise<void>;
 }
@@ -38,18 +42,20 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
     settings: DEFAULT_SETTINGS,
     pendingLogs: {},
     syncStatus: {},
+    backupStatus: {},
   });
 
   const refresh = useCallback(async (opts?: { sync?: boolean }) => {
     const t = today();
-    const [meds, logs, settings, pendingLogs, syncStatus] = await Promise.all([
+    const [meds, logs, settings, pendingLogs, syncStatus, backupStatus] = await Promise.all([
       getMeds(),
       getLogsBetween(addDays(t, -HISTORY_DAYS), addDays(t, 1)),
       getSettings(),
       getPendingLogs(),
       getSyncStatus(),
+      getBackupStatus(),
     ]);
-    setState({ ready: true, meds, logs: new Map(logs.map((l) => [l.key, l])), settings, pendingLogs, syncStatus });
+    setState({ ready: true, meds, logs: new Map(logs.map((l) => [l.key, l])), settings, pendingLogs, syncStatus, backupStatus });
     if (opts?.sync) scheduleSync();
   }, []);
 
@@ -62,6 +68,16 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
       void refresh({ sync: e.data?.type !== 'sync-status' });
     return () => ch.close();
   }, [refresh]);
+
+  // Today's backup, if it's on and not done yet: when the app opens or comes back into view.
+  useEffect(() => {
+    const check = () => {
+      if (document.visibilityState === 'visible') void backupIfDue();
+    };
+    check();
+    document.addEventListener('visibilitychange', check);
+    return () => document.removeEventListener('visibilitychange', check);
+  }, []);
 
   return <Ctx.Provider value={{ ...state, refresh }}>{children}</Ctx.Provider>;
 }

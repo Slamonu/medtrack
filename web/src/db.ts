@@ -9,6 +9,7 @@ import {
   type Medication,
   type ReminderSettings,
 } from '@medtrack/shared';
+import { today } from './dates';
 
 /** Everything is stored on the device in IndexedDB. Used by both the app and the service worker. */
 
@@ -21,6 +22,8 @@ export interface AppSettings extends ReminderSettings {
   accessToken: string;
   /** Send medication names to the server so notifications can name them. Off by default. */
   shareNames: boolean;
+  /** Send a full copy of the data to the server once a day. Off by default: it includes names and history. */
+  autoBackup: boolean;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -30,6 +33,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   serverUrl: import.meta.env.VITE_REMINDER_SERVER_URL || (typeof location !== 'undefined' ? location.origin : ''),
   accessToken: '',
   shareNames: false,
+  autoBackup: false,
 };
 
 interface MedDB extends DBSchema {
@@ -119,10 +123,35 @@ export async function recordSync(error?: unknown) {
     ? { lastOkAt: now }
     : { ...prev, lastErrorAt: now, lastError: error instanceof Error ? error.message : String(error) };
   await d.put('kv', next, 'syncStatus');
-  // Tell open windows (and the app itself) to redraw the status, without triggering another sync.
+  notifyStatusChanged();
+}
+
+/** Tell open windows (and the app itself) to redraw the status, without triggering another sync. */
+function notifyStatusChanged() {
   const ch = new BroadcastChannel(CHANGE_CHANNEL);
   ch.postMessage({ type: 'sync-status' });
   ch.close();
+}
+
+/** Outcome of the daily backups to the server. */
+export interface BackupStatus {
+  /** Local date (YYYY-MM-DD) and time of the last backup the server confirmed. */
+  lastOkDate?: string;
+  lastOkAt?: string;
+  /** Cleared by the next successful backup. */
+  lastErrorAt?: string;
+  lastError?: string;
+}
+export async function getBackupStatus(): Promise<BackupStatus> {
+  return ((await (await db()).get('kv', 'backupStatus')) as BackupStatus | undefined) ?? {};
+}
+export async function recordBackup(error?: unknown) {
+  const now = new Date().toISOString();
+  const next: BackupStatus = error === undefined
+    ? { lastOkDate: today(), lastOkAt: now }
+    : { ...(await getBackupStatus()), lastErrorAt: now, lastError: error instanceof Error ? error.message : String(error) };
+  await (await db()).put('kv', next, 'backupStatus');
+  notifyStatusChanged();
 }
 
 /** Random, unguessable id for this install. Acts as the device's identity on the reminder server. */
@@ -143,15 +172,21 @@ export interface ExportFile {
   exportedAt: string;
   medications: Medication[];
   logs: DoseLog[];
+  /** Missing in older exports. Never includes the access token. */
+  settings?: ExportedSettings;
 }
 
+export type ExportedSettings = ReminderSettings & Pick<AppSettings, 'serverUrl' | 'shareNames'>;
+
 export async function exportAll(): Promise<ExportFile> {
+  const { graceMinutes, repeatMinutes, maxEscalations, remindAtDueTime, serverUrl, shareNames } = await getSettings();
   return {
     app: 'medtrack',
     version: 1,
     exportedAt: new Date().toISOString(),
     medications: await getMeds(),
     logs: await getAllLogs(),
+    settings: { graceMinutes, repeatMinutes, maxEscalations, remindAtDueTime, serverUrl, shareNames },
   };
 }
 
@@ -164,6 +199,25 @@ export async function importAll(data: ExportFile) {
   for (const m of data.medications) await tx.objectStore('meds').put(m);
   for (const l of data.logs) await tx.objectStore('logs').put(l);
   await tx.done;
+}
+
+/**
+ * The reminder settings in an export, or undefined if there are none or they aren't valid.
+ * The server URL is left out: it's only in the file for reference, since restoring an old one
+ * could cut this device off from its reminders.
+ */
+export function importedReminderSettings(data: ExportFile): (ReminderSettings & { shareNames: boolean }) | undefined {
+  const s = data.settings;
+  const int = (v: unknown, min: number, max: number) => Number.isInteger(v) && (v as number) >= min && (v as number) <= max;
+  if (!s || !int(s.graceMinutes, 0, 1440) || !int(s.repeatMinutes, 1, 1440) || !int(s.maxEscalations, 0, 20)) return undefined;
+  if (typeof s.remindAtDueTime !== 'boolean') return undefined;
+  return {
+    graceMinutes: s.graceMinutes,
+    repeatMinutes: s.repeatMinutes,
+    maxEscalations: s.maxEscalations,
+    remindAtDueTime: s.remindAtDueTime,
+    shareNames: s.shareNames === true,
+  };
 }
 
 export async function wipeAll() {

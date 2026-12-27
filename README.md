@@ -17,8 +17,9 @@ Works on phones (installable to the Home Screen) and in desktop browsers.
   3. repeated every *N* minutes up to a maximum you choose.
   Escalation alerts stay on screen until handled, vibrate insistently on Android, and have a **Mark as taken** button.
 - **WhatsApp backup alerts** (optional): escalations can also go to WhatsApp, via the free CallMeBot service or Meta's official Cloud API. See [docs/whatsapp.md](docs/whatsapp.md).
-- **Private by default**: medications and history live only in your browser (IndexedDB). The reminder server only receives dose *times* and an opaque id per medication. Names are sent only if you tick "Show medication names in notifications".
+- **Private by default**: medications and history live only in your browser (IndexedDB). The reminder server only receives dose *times* and an opaque id per medication. Names are sent only if you tick "Show medication names in notifications" or turn on daily backups.
 - Export/import a JSON backup, and delete everything from Settings.
+- **Daily backups** (optional): the app sends a full copy to your server, which keeps 7 days, 4 weeks and 12 months on a separate drive. See [docs/hosting.md](docs/hosting.md#backups).
 - Offline-capable, light and dark mode, no data or accounts hardcoded anywhere.
 
 ## Why there is a server
@@ -106,6 +107,8 @@ Set `ALLOWED_ORIGINS` to your app's URL, and consider setting `ACCESS_TOKEN` (th
 | `SILENT_NOTE_HOURS` | `6` | Escalations mention it when the phone hasn't reached the server for this long |
 | `PHONE_SILENT_HOURS` | `24` | Send a daily "can't reach your phone" alert (push and WhatsApp) after this long |
 | `STATIC_DIR` | `../web/dist` | Built web app to serve from the same address (ignored if missing) |
+| `BACKUP_DIR` | empty | Existing folder on another drive for the phone's daily backups (needs `ACCESS_TOKEN`), see [docs/hosting.md](docs/hosting.md#backups) |
+| `BACKUP_ALLOW_SAME_DISK` | `false` | Allow `BACKUP_DIR` on the same disk as the system. Off, because that's what an unplugged drive looks like |
 | `WHATSAPP_PROVIDER` | `none` | `callmebot` or `meta` for WhatsApp backup alerts, see [docs/whatsapp.md](docs/whatsapp.md) |
 | `WHATSAPP_FROM_LEVEL` | `1` | First escalation number that also goes to WhatsApp |
 
@@ -125,6 +128,7 @@ Times are wall-clock times in your device's time zone, so daylight saving change
 | `GET` | `/api/vapid-public-key` | | Public key for subscribing |
 | `PUT` | `/api/devices` | schedule sync payload | Register/update a device |
 | `POST` | `/api/devices/:id/logs` | `{ key, logged }` | Mark a dose logged/unlogged |
+| `PUT` | `/api/devices/:id/backup` | `{ timezone, data }` | Save the app's full export as today's backup |
 | `POST` | `/api/devices/:id/test` | | Send a test notification |
 | `DELETE` | `/api/devices/:id` | | Forget a device |
 

@@ -1,10 +1,11 @@
 import { useState } from 'react';
-import { exportAll, importAll, saveSettings, wipeAll, type AppSettings } from '../db';
+import { backupNow } from '../backup';
+import { exportAll, importAll, importedReminderSettings, saveSettings, wipeAll, type AppSettings } from '../db';
 import { disablePush, enablePush, pushSupport, sendTest } from '../push';
 import { useAppData } from '../store';
 
 export function SettingsView() {
-  const { settings, refresh } = useAppData();
+  const { settings, backupStatus, refresh } = useAppData();
   const [draft, setDraft] = useState<AppSettings>(settings);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
@@ -49,6 +50,23 @@ export function SettingsView() {
       await refresh();
     }, 'Reminders are off. The server has forgotten this device.');
 
+  // Only turned on once a first backup has worked, so problems show up right away.
+  const backupOn = () =>
+    run(async () => {
+      await backupNow(draft);
+      const next = { ...draft, autoBackup: true };
+      await saveSettings(next);
+      setDraft(next);
+      await refresh({ sync: true });
+    }, 'Backup saved. From now on there will be one a day.');
+
+  const backupOff = () =>
+    run(async () => {
+      await saveSettings({ ...settings, autoBackup: false });
+      setDraft({ ...draft, autoBackup: false });
+      await refresh();
+    }, 'Daily backups are off. Existing backups were not deleted.');
+
   async function doExport() {
     const blob = new Blob([JSON.stringify(await exportAll(), null, 2)], { type: 'application/json' });
     const a = document.createElement('a');
@@ -60,7 +78,21 @@ export function SettingsView() {
 
   function doImport(file: File) {
     void run(async () => {
-      await importAll(JSON.parse(await file.text()));
+      const data = JSON.parse(await file.text());
+      await importAll(data);
+      const s = importedReminderSettings(data);
+      if (
+        s &&
+        confirm(
+          `Also use the reminder settings from this backup?\n\nGrace period: ${s.graceMinutes} min\n` +
+            `Repeat every: ${s.repeatMinutes} min\nMaximum alerts per dose: ${s.maxEscalations}\n` +
+            `Remind at the scheduled time: ${s.remindAtDueTime ? 'yes' : 'no'}\n` +
+            `Medication names in notifications: ${s.shareNames ? 'yes' : 'no'}`,
+        )
+      ) {
+        await saveSettings({ ...settings, ...s });
+        setDraft({ ...draft, ...s });
+      }
       await refresh({ sync: true });
     }, 'Import complete.');
   }
@@ -71,7 +103,7 @@ export function SettingsView() {
       if (settings.pushEnabled) await disablePush(settings).catch(() => undefined);
       await wipeAll();
       await refresh();
-      setDraft({ ...settings, pushEnabled: false });
+      setDraft({ ...settings, pushEnabled: false, autoBackup: false });
     }, 'All data deleted from this device.');
   };
 
@@ -161,7 +193,39 @@ export function SettingsView() {
       {msg && <p className={msg.kind === 'ok' ? 'success' : 'error'} role="status">{msg.text}</p>}
 
       <h2>Your data</h2>
-      <p className="muted small">Medications and history are stored only in this browser. Export a backup now and then.</p>
+      <p className="muted small">
+        {settings.autoBackup
+          ? 'Medications and history are stored in this browser, with a daily copy on your server’s backup drive.'
+          : 'Medications and history are stored only in this browser. Export a backup now and then, or turn on daily backups.'}
+      </p>
+
+      <h3>Daily backup</h3>
+      <p className="muted small">
+        Once a day, sends a full copy to your server, including medication names and history. The server saves it on its
+        backup drive and keeps 7 days, 4 weeks and 12 months. It runs when you open MedTrack or a reminder arrives.
+      </p>
+      {settings.autoBackup && (
+        <p className={backupStatus.lastError ? 'notice' : 'small'}>
+          Last backup: {backupStatus.lastOkAt ? new Date(backupStatus.lastOkAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : 'none yet'}.
+          {backupStatus.lastError && ` The latest try failed. ${backupStatus.lastError}`}
+        </p>
+      )}
+      <div className="form-actions wrap">
+        {settings.autoBackup ? (
+          <>
+            <button className="btn ghost" disabled={busy} onClick={() => run(() => backupNow(settings), 'Backup saved.')}>
+              Back up now
+            </button>
+            <button className="btn ghost" disabled={busy} onClick={backupOff}>Turn off</button>
+          </>
+        ) : (
+          <button className="btn primary" disabled={busy || !draft.serverUrl} onClick={backupOn}>
+            Turn on daily backup
+          </button>
+        )}
+      </div>
+
+      <h3>Manual copy</h3>
       <div className="form-actions wrap">
         <button className="btn ghost" onClick={doExport}>Export backup</button>
         <label className="btn ghost file-btn">

@@ -3,9 +3,11 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import webpush from 'web-push';
+import { localDate } from '@medtrack/shared';
+import { BackupError, Backups } from './backup';
 import { collectDue, prune, silentPhoneAlert } from './scheduler';
 import { Store, type DeviceRecord } from './store';
-import { isDeviceId, parseSync } from './validate';
+import { isDeviceId, isTimeZone, parseSync } from './validate';
 import { sendWhatsApp, wantsWhatsApp, whatsAppConfigFromEnv, whatsAppText } from './whatsapp';
 
 const {
@@ -21,6 +23,8 @@ const {
   SILENT_NOTE_HOURS = '6',
   PHONE_SILENT_HOURS = '24',
   STATIC_DIR = '../web/dist',
+  BACKUP_DIR = '',
+  BACKUP_ALLOW_SAME_DISK = 'false',
 } = process.env;
 
 if (!VAPID_PUBLIC_KEY || !VAPID_PRIVATE_KEY) {
@@ -40,6 +44,15 @@ if (whatsApp.provider !== 'none') console.log(`WhatsApp backup alerts on (${what
 const store = new Store(DATA_FILE);
 await store.load();
 
+// Backups hold medication names and history, so they need the access token to be set.
+// Nothing touches the drive until a backup arrives: a missing drive can't affect startup or reminders.
+const backups =
+  BACKUP_DIR && ACCESS_TOKEN
+    ? new Backups({ dir: BACKUP_DIR, dataFile: DATA_FILE, allowSameDisk: BACKUP_ALLOW_SAME_DISK === 'true' })
+    : undefined;
+if (backups) console.log(`Phone backups go to ${BACKUP_DIR}`);
+else if (BACKUP_DIR) console.warn('BACKUP_DIR is ignored: set ACCESS_TOKEN too, backups contain health data.');
+
 const app = express();
 app.disable('x-powered-by');
 app.use(
@@ -48,13 +61,30 @@ app.use(
     allowedHeaders: ['Content-Type', 'Authorization'],
   }),
 );
-app.use(express.json({ limit: '200kb' }));
-
 function auth(req: Request, res: Response, next: NextFunction) {
   if (!ACCESS_TOKEN) return next();
   if (req.get('Authorization') === `Bearer ${ACCESS_TOKEN}`) return next();
   res.status(401).json({ error: 'unauthorised' });
 }
+
+/** Save the phone's full export as today's backup. Before the 200 kB body limit: years of history are bigger. */
+app.put('/api/devices/:id/backup', auth, express.json({ limit: '20mb' }), async (req, res) => {
+  const { id } = req.params;
+  if (!isDeviceId(id)) return res.status(400).json({ error: 'invalid deviceId' });
+  if (!backups) return res.status(501).json({ error: 'backups aren’t set up on the server yet' });
+  const { timezone, data } = req.body ?? {};
+  if (!isTimeZone(timezone)) return res.status(400).json({ error: 'invalid timezone' });
+  try {
+    res.json({ ok: true, ...(await backups.save(id, localDate(Date.now(), timezone), data)) });
+  } catch (err) {
+    const status = err instanceof BackupError ? err.status : 500;
+    const error = err instanceof Error ? err.message : 'backup failed';
+    console.warn(`Backup failed: ${error}`);
+    res.status(status).json({ error });
+  }
+});
+
+app.use(express.json({ limit: '200kb' }));
 
 app.get('/api/health', (_req, res) => {
   res.json({ ok: true, tokenRequired: Boolean(ACCESS_TOKEN) });

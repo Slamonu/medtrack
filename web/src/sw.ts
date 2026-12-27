@@ -2,6 +2,7 @@
 import { cleanupOutdatedCaches, createHandlerBoundToURL, precacheAndRoute } from 'workbox-precaching';
 import { NavigationRoute, registerRoute } from 'workbox-routing';
 import { parseDoseKey, type PushMessage } from '@medtrack/shared';
+import { backupIfDue } from './backup';
 import { CHANGE_CHANNEL, getLog, setLog } from './db';
 import { flushLogReports, pingServer, reportLog } from './report';
 
@@ -42,6 +43,8 @@ self.addEventListener('push', (event) => {
   // Best effort and in parallel with the notification: send any queued logs and tell the
   // server this phone can reach it, so it can warn when the phone goes quiet (Tailscale off).
   event.waitUntil(checkIn());
+  // Reminders arrive most days, so this keeps daily backups going while the app stays closed.
+  event.waitUntil(backupIfDue());
   event.waitUntil(
     (async () => {
       // Already logged on this device (e.g. taken early) but the server didn't know yet:
