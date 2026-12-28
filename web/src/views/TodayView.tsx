@@ -5,6 +5,7 @@ import { reportLog } from '../report';
 import { deviceTimeZone, formatDate, formatTime, today } from '../dates';
 import { useAppData, useNow } from '../store';
 import { syncNow } from '../push';
+import { reminderHealth } from '../registration';
 
 /** Warn on the Today screen when no backup has worked for this long. */
 const BACKUP_WARN_MS = 3 * 24 * 60 * 60_000;
@@ -48,10 +49,9 @@ export function TodayView() {
   }
 
   const unsent = Object.keys(pendingLogs).length;
-  const failing = Boolean(
-    syncStatus.lastErrorAt && (!syncStatus.lastOkAt || syncStatus.lastErrorAt > syncStatus.lastOkAt),
-  );
-  const showSyncWarning = settings.pushEnabled && (unsent > 0 || failing);
+  const health = reminderHealth(syncStatus);
+  const showRegistrationWarning = settings.pushEnabled && health === 'registration';
+  const showSyncWarning = settings.pushEnabled && (unsent > 0 || health === 'server');
 
   // A day or two without a backup is normal (app not opened, phone away from home).
   const showBackupWarning =
@@ -74,6 +74,15 @@ export function TodayView() {
         <button className="link-btn" onClick={() => setDate(today())}>Back to today</button>
       )}
 
+      {showRegistrationWarning && (
+        <div className="notice notice-error" role="alert">
+          <strong>Reminders not working.</strong> {syncStatus.registration?.message}{' '}
+          <button className="link-btn" onClick={retry} disabled={retrying}>
+            {retrying ? 'Checking…' : 'Check again'}
+          </button>{' '}
+          <a href="#/settings">Open Settings</a>
+        </div>
+      )}
       {meds.length === 0 ? (
         <div className="empty">
           <p>No medications yet.</p>

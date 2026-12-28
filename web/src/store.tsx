@@ -11,11 +11,11 @@ import {
   getSyncStatus,
   type AppSettings,
   type BackupStatus,
-  type SyncStatus,
 } from './db';
 import { backupIfDue } from './backup';
 import { today } from './dates';
 import { scheduleSync } from './push';
+import type { SyncStatus } from './registration';
 
 export const HISTORY_DAYS = 30;
 
@@ -60,7 +60,8 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    void refresh();
+    // Sync on startup too: it checks that this device's push registration still works.
+    void refresh({ sync: true });
     const ch = new BroadcastChannel(CHANGE_CHANNEL);
     // Data changed elsewhere (e.g. "Mark as taken" on a notification): reload and sync.
     // A sync-status message only needs a redraw; syncing on it would loop.

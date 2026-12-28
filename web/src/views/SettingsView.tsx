@@ -2,14 +2,16 @@ import { useState } from 'react';
 import { backupNow } from '../backup';
 import { exportAll, importAll, importedReminderSettings, saveSettings, wipeAll, type AppSettings } from '../db';
 import { disablePush, enablePush, pushSupport, sendTest } from '../push';
+import { reminderHealth } from '../registration';
 import { useAppData } from '../store';
 
 export function SettingsView() {
-  const { settings, backupStatus, refresh } = useAppData();
+  const { settings, syncStatus, backupStatus, refresh } = useAppData();
   const [draft, setDraft] = useState<AppSettings>(settings);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
   const support = pushSupport();
+  const health = reminderHealth(syncStatus);
 
   const set = <K extends keyof AppSettings>(k: K, v: AppSettings[K]) => setDraft({ ...draft, [k]: v });
 
@@ -175,9 +177,15 @@ export function SettingsView() {
         <div className="form-actions">
           {settings.pushEnabled ? (
             <>
-              <span className="ok">● Reminders on</span>
+              {health === 'ok' ? (
+                <span className="ok">● Reminders on</span>
+              ) : (
+                <span className="error">
+                  ● {health === 'registration' ? 'Reminders not working' : 'Reminders may be out of date'}
+                </span>
+              )}
               <span className="spacer" />
-              <button className="btn ghost" disabled={busy} onClick={() => run(() => sendTest(settings), 'Test sent.')}>
+              <button className="btn ghost" disabled={busy} onClick={() => run(() => sendTest(settings), 'Test sent. It should show up as a notification shortly.')}>
                 Send test
               </button>
               <button className="btn ghost" disabled={busy} onClick={turnOff}>Turn off</button>
@@ -188,6 +196,12 @@ export function SettingsView() {
             </button>
           )}
         </div>
+      )}
+
+      {support === 'supported' && settings.pushEnabled && health !== 'ok' && (
+        <p className="notice notice-error" role="alert">
+          {health === 'registration' ? syncStatus.registration?.message : syncStatus.lastError}
+        </p>
       )}
 
       {msg && <p className={msg.kind === 'ok' ? 'success' : 'error'} role="status">{msg.text}</p>}

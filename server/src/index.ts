@@ -6,9 +6,10 @@ import webpush from 'web-push';
 import { localDate } from '@medtrack/shared';
 import { BackupError, Backups } from './backup';
 import { collectDue, prune, silentPhoneAlert } from './scheduler';
+import { pushFailure, pushGoneAfterSync, testResponse, type PushResult } from './registration';
 import { Store, type DeviceRecord } from './store';
 import { isDeviceId, isTimeZone, parseSync } from './validate';
-import { sendWhatsApp, wantsWhatsApp, whatsAppConfigFromEnv, whatsAppText } from './whatsapp';
+import { claimDue, sendWhatsApp, wantsWhatsApp, whatsAppConfigFromEnv, whatsAppText } from './whatsapp';
 
 const {
   VAPID_PUBLIC_KEY,
@@ -114,10 +115,12 @@ app.put('/api/devices', auth, async (req, res) => {
     updatedAt: now,
     lastSeenAt: now,
     silentAlertAt: prev?.silentAlertAt,
+    pushGone: pushGoneAfterSync(prev, parsed.subscription.endpoint) || undefined,
   };
   prune(record, Date.now());
   await store.put(record);
-  res.json({ ok: true });
+  // pushGone tells the app to replace its registration (older apps ignore it).
+  res.json({ ok: true, pushGone: Boolean(record.pushGone) });
 });
 
 /** Mark a dose as logged (taken or skipped) so escalations stop. */
@@ -151,8 +154,8 @@ app.delete('/api/devices/:id', auth, async (req, res) => {
 /** Send a test notification. */
 app.post('/api/devices/:id/test', auth, async (req, res) => {
   const device = isDeviceId(req.params.id) ? store.get(req.params.id) : undefined;
-  if (!device) return res.status(404).json({ error: 'unknown device' });
-  const ok = await send(device, {
+  if (!device) return res.status(404).json({ code: 'unknown-device', error: 'unknown device' });
+  const result = await send(device, {
     kind: 'due',
     doseKey: 'test',
     medId: 'test',
@@ -160,7 +163,8 @@ app.post('/api/devices/:id/test', auth, async (req, res) => {
     title: 'Test notification',
     body: 'Reminders are working on this device.',
   });
-  res.status(ok ? 200 : 502).json({ ok });
+  const { status, body } = testResponse(result);
+  res.status(status).json(body);
 });
 
 // Serve the built web app from the same server (handy on a Raspberry Pi: one URL, no CORS setup).
@@ -170,29 +174,31 @@ if (STATIC_DIR && existsSync(resolve(staticDir, 'index.html'))) {
   console.log(`Serving the web app from ${staticDir}`);
 }
 
-async function send(device: DeviceRecord, message: unknown): Promise<boolean> {
-  if (device.pushGone) return false;
+async function send(device: DeviceRecord, message: unknown): Promise<PushResult> {
+  if (device.pushGone) return { ok: false, reason: 'gone' };
+  const { endpoint } = device.subscription;
   try {
     await webpush.sendNotification(device.subscription, JSON.stringify(message), {
       TTL: 60 * 60,
       urgency: 'high',
     });
-    return true;
+    return { ok: true };
   } catch (err) {
     const status = (err as { statusCode?: number }).statusCode;
-    if (status === 404 || status === 410) {
-      if (whatsApp.provider === 'none') {
-        console.warn(`Subscription for ${device.deviceId.slice(0, 6)}… expired; removing device.`);
-        await store.remove(device.deviceId);
-      } else {
-        // Keep the schedule so escalations still reach WhatsApp until the app re-syncs.
-        console.warn(`Subscription for ${device.deviceId.slice(0, 6)}… expired; using WhatsApp only.`);
-        device.pushGone = true;
-      }
+    const failure = pushFailure(status);
+    if (!failure.ok && failure.reason === 'gone') {
+      // Keep the device: the app has to be told its registration is dead when it next syncs, and
+      // reminders can still go to WhatsApp until then.
+      console.warn(`Subscription for ${device.deviceId.slice(0, 6)}… expired; waiting for the app to renew it.`);
+      device.pushGone = true;
+      // A sync may have replaced the record while the push was in flight.
+      const current = store.get(device.deviceId);
+      if (current?.subscription.endpoint === endpoint) current.pushGone = true;
+      await store.save();
     } else {
       console.error('Push failed', status ?? err);
     }
-    return false;
+    return failure;
   }
 }
 
@@ -205,6 +211,9 @@ async function heartbeat(now: number) {
     console.warn('Heartbeat failed', e instanceof Error ? e.message : e),
   );
 }
+
+/** Doses whose due-time reminder already went to WhatsApp. */
+const dueOnWhatsApp = new Map<string, number>();
 
 let ticking = false;
 async function tick() {
@@ -224,10 +233,16 @@ async function tick() {
           console.error('WhatsApp alert failed', e instanceof Error ? e.message : e),
         );
       }
-      for (const { message } of collectDue(device, now, silentNoteMs)) {
+      const outgoing = collectDue(device, now, silentNoteMs);
+      // Save before sending, so a restart in between can't send a due reminder twice.
+      if (outgoing.some((o) => o.message.kind === 'due')) await store.save();
+      for (const { message } of outgoing) {
         changed = true;
-        const pushed = await send(device, message);
-        if (wantsWhatsApp(whatsApp, message, !pushed)) {
+        const pushed = (await send(device, message)).ok;
+        if (
+          wantsWhatsApp(whatsApp, message, !pushed) &&
+          (message.kind !== 'due' || claimDue(dueOnWhatsApp, message.doseKey, now))
+        ) {
           await sendWhatsApp(whatsApp, whatsAppText(message)).catch((e) =>
             console.error('WhatsApp alert failed', e instanceof Error ? e.message : e),
           );

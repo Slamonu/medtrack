@@ -10,6 +10,7 @@ import {
   type ReminderSettings,
 } from '@medtrack/shared';
 import { today } from './dates';
+import { nextSyncStatus, type SyncEvent, type SyncStatus } from './registration';
 
 /** Everything is stored on the device in IndexedDB. Used by both the app and the service worker. */
 
@@ -106,25 +107,24 @@ export const queueLogReport = (key: string, logged: boolean) =>
   updatePendingLogs((p) => queueLog(p, key, logged));
 export const ackLogReports = (confirmed: PendingLogs) => updatePendingLogs((p) => ackLogs(p, confirmed));
 
-/** Outcome of the last contact with the reminder server. */
-export interface SyncStatus {
-  lastOkAt?: string;
-  lastErrorAt?: string;
-  lastError?: string;
-}
+/** Outcome of the last contact with the reminder server, and the state of the push registration. */
 export async function getSyncStatus(): Promise<SyncStatus> {
   return ((await (await db()).get('kv', 'syncStatus')) as SyncStatus | undefined) ?? {};
 }
-export async function recordSync(error?: unknown) {
-  const d = await db();
-  const prev = ((await d.get('kv', 'syncStatus')) as SyncStatus | undefined) ?? {};
-  const now = new Date().toISOString();
-  const next: SyncStatus = error === undefined
-    ? { lastOkAt: now }
-    : { ...prev, lastErrorAt: now, lastError: error instanceof Error ? error.message : String(error) };
-  await d.put('kv', next, 'syncStatus');
+export async function recordSyncEvent(event: SyncEvent) {
+  const tx = (await db()).transaction('kv', 'readwrite');
+  const prev = ((await tx.store.get('syncStatus')) as SyncStatus | undefined) ?? {};
+  await tx.store.put(nextSyncStatus(prev, event, new Date().toISOString()), 'syncStatus');
+  await tx.done;
   notifyStatusChanged();
 }
+/** Outcome of one request to the reminder server. Doesn't change what's known about the registration. */
+export const recordSync = (error?: unknown) =>
+  recordSyncEvent(
+    error === undefined
+      ? { type: 'contact' }
+      : { type: 'contact-failed', message: error instanceof Error ? error.message : String(error) },
+  );
 
 /** Tell open windows (and the app itself) to redraw the status, without triggering another sync. */
 function notifyStatusChanged() {

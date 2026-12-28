@@ -6,6 +6,7 @@ When a dose still isn't logged, MedTrack can send a WhatsApp message as well as 
 
 - From the escalation number set by `WHATSAPP_FROM_LEVEL` (default `1`, the first escalation after the grace period).
 - Straight away for any escalation whose push notification failed.
+- For the reminder at the scheduled time, only if its push notification failed, and once per dose.
 - Never for the gentle "time for your medication" reminder.
 
 The message contains the same text as the notification. It uses the medication's name only if you turned on "Show medication names in notifications" in the app. Otherwise it says "your medication".

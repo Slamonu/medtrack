@@ -4,6 +4,7 @@ import { NavigationRoute, registerRoute } from 'workbox-routing';
 import { parseDoseKey, type PushMessage } from '@medtrack/shared';
 import { backupIfDue } from './backup';
 import { CHANGE_CHANNEL, getLog, setLog } from './db';
+import { syncNow } from './push';
 import { flushLogReports, pingServer, reportLog } from './report';
 
 declare const self: ServiceWorkerGlobalScope;
@@ -84,6 +85,11 @@ self.addEventListener('notificationclick', (event) => {
       else await self.clients.openWindow(self.registration.scope);
     })(),
   );
+});
+
+// The browser replaced or dropped the registration: sync, which renews it and tells the server.
+self.addEventListener('pushsubscriptionchange', (event) => {
+  event.waitUntil(syncNow().catch((e) => console.warn('Could not renew the push registration', e)));
 });
 
 async function checkIn(): Promise<void> {

@@ -1,7 +1,7 @@
 import type { PushMessage } from '@medtrack/shared';
 
 /**
- * Optional WhatsApp backup channel for escalations.
+ * Optional WhatsApp backup channel for escalations, and for due-time reminders whose push failed.
  *
  * - `callmebot`: free CallMeBot service (personal use, messages only to your own number).
  * - `meta`: official WhatsApp Cloud API. Needs a Meta business app and an approved
@@ -50,9 +50,23 @@ export function whatsAppConfigFromEnv(env: NodeJS.ProcessEnv): WhatsAppConfig {
 
 /** Should this message also go to WhatsApp? */
 export function wantsWhatsApp(cfg: WhatsAppConfig, msg: PushMessage, pushFailed: boolean): boolean {
-  if (cfg.provider === 'none' || msg.kind !== 'escalation') return false;
+  if (cfg.provider === 'none') return false;
+  // The due-time reminder only needs WhatsApp when the notification didn't go out.
+  if (msg.kind === 'due') return pushFailed;
+  if (msg.kind !== 'escalation') return false;
   // If push delivery failed, fall back to WhatsApp straight away.
   return pushFailed || msg.level >= cfg.fromLevel;
+}
+
+/**
+ * True the first time it's called for a dose. The device's own state already prevents repeats; this
+ * covers what that can't see, such as two devices with the same dose or a device registering again.
+ */
+export function claimDue(sent: Map<string, number>, doseKey: string, now: number): boolean {
+  for (const [key, at] of sent) if (now - at > 24 * 60 * 60_000) sent.delete(key);
+  if (sent.has(doseKey)) return false;
+  sent.set(doseKey, now);
+  return true;
 }
 
 export function whatsAppText(msg: PushMessage): string {

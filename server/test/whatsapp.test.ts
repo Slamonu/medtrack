@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { PushMessage } from '@medtrack/shared';
-import { metaTemplateParam, sendWhatsApp, wantsWhatsApp, whatsAppConfigFromEnv, whatsAppText } from '../src/whatsapp';
+import { claimDue, metaTemplateParam, sendWhatsApp, wantsWhatsApp, whatsAppConfigFromEnv, whatsAppText } from '../src/whatsapp';
 
 const esc = (level: number): PushMessage => ({
   kind: 'escalation', doseKey: 'm|2026-01-01|08:00', medId: 'm', level,
@@ -28,8 +28,22 @@ describe('when to send', () => {
   it('falls back immediately if push failed', () => {
     expect(wantsWhatsApp(cfg, esc(1), true)).toBe(true);
   });
-  it('never sends the gentle due-time reminder', () => {
-    expect(wantsWhatsApp(cfg, { ...esc(0), kind: 'due' }, true)).toBe(false);
+  it('sends the due-time reminder only if its push failed', () => {
+    const due: PushMessage = { ...esc(0), kind: 'due' };
+    expect(wantsWhatsApp(cfg, due, true)).toBe(true);
+    expect(wantsWhatsApp(cfg, due, false)).toBe(false);
+    expect(wantsWhatsApp({ provider: 'none' }, due, true)).toBe(false);
+  });
+  it('leaves connection alerts to their own path', () => {
+    expect(wantsWhatsApp(cfg, { ...esc(0), kind: 'connection' }, true)).toBe(false);
+  });
+  it('sends the due-time reminder once per dose', () => {
+    const sent = new Map<string, number>();
+    expect(claimDue(sent, 'm|2026-01-01|08:00', 0)).toBe(true);
+    expect(claimDue(sent, 'm|2026-01-01|08:00', 60_000)).toBe(false);
+    expect(claimDue(sent, 'm|2026-01-01|20:00', 60_000)).toBe(true);
+    claimDue(sent, 'm|2026-01-03|08:00', 48 * 60 * 60_000);
+    expect(sent.size).toBe(1);
   });
 });
 
