@@ -91,6 +91,14 @@ The server pings every 5 minutes while its reminder loop runs. If the pings stop
 
 The server notes the last time the phone reached it (a sync, a logged dose, or a check-in the app sends whenever a notification arrives). If that was more than `SILENT_NOTE_HOURS` (default 6) ago, escalations add "MedTrack hasn't heard from your phone since …". After `PHONE_SILENT_HOURS` (default 24) it sends a separate "MedTrack can't reach your phone" alert, by push and WhatsApp, at most once a day, until the phone reconnects.
 
+### More than one device, or a new phone
+
+If you import your data on a second device, both have the same medications:
+
+- A dose logged on any device stops the alerts on all of them, and undoing it brings them back. The other app's own screen and history don't change.
+- Notifications go to each device. Each WhatsApp alert is sent once in total.
+- An old phone whose notification registration has expired is kept quiet once a newer device with one of the same medications has been in touch since. The server log says so. It becomes active again if you turn its reminders back on, or open MedTrack on it while they're still on.
+
 ## Backups
 
 Your medications and history live on the phone. The server normally stores only schedules and recent notification state, which the phone re-sends on its next sync, so losing the Pi's own data isn't serious. Losing the phone is.

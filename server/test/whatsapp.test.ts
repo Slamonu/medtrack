@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { PushMessage } from '@medtrack/shared';
-import { claimDue, metaTemplateParam, sendWhatsApp, wantsWhatsApp, whatsAppConfigFromEnv, whatsAppText } from '../src/whatsapp';
+import { metaTemplateParam, sendWhatsApp, wantsWhatsApp, whatsAppConfigFromEnv, whatsAppText } from '../src/whatsapp';
 
 const esc = (level: number): PushMessage => ({
   kind: 'escalation', doseKey: 'm|2026-01-01|08:00', medId: 'm', level,
@@ -36,14 +36,6 @@ describe('when to send', () => {
   });
   it('leaves connection alerts to their own path', () => {
     expect(wantsWhatsApp(cfg, { ...esc(0), kind: 'connection' }, true)).toBe(false);
-  });
-  it('sends the due-time reminder once per dose', () => {
-    const sent = new Map<string, number>();
-    expect(claimDue(sent, 'm|2026-01-01|08:00', 0)).toBe(true);
-    expect(claimDue(sent, 'm|2026-01-01|08:00', 60_000)).toBe(false);
-    expect(claimDue(sent, 'm|2026-01-01|20:00', 60_000)).toBe(true);
-    claimDue(sent, 'm|2026-01-03|08:00', 48 * 60 * 60_000);
-    expect(sent.size).toBe(1);
   });
 });
 

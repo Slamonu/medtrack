@@ -3,13 +3,14 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import webpush from 'web-push';
-import { localDate } from '@medtrack/shared';
+import { localDate, type PushMessage } from '@medtrack/shared';
 import { BackupError, Backups } from './backup';
+import { alertKey, claimAlert, clearLogged, isRetired, loggedAnywhere, undoneBySync } from './devices';
 import { collectDue, prune, silentPhoneAlert } from './scheduler';
 import { pushFailure, pushGoneAfterSync, testResponse, type PushResult } from './registration';
 import { Store, type DeviceRecord } from './store';
 import { isDeviceId, isTimeZone, parseSync } from './validate';
-import { claimDue, sendWhatsApp, wantsWhatsApp, whatsAppConfigFromEnv, whatsAppText } from './whatsapp';
+import { sendWhatsApp, wantsWhatsApp, whatsAppConfigFromEnv, whatsAppText } from './whatsapp';
 
 const {
   VAPID_PUBLIC_KEY,
@@ -100,7 +101,9 @@ app.put('/api/devices', auth, async (req, res) => {
   const parsed = parseSync(req.body);
   if (typeof parsed === 'string') return res.status(400).json({ error: parsed });
   const prev = store.get(parsed.deviceId);
-  // The app is the source of truth for logs: replace the server's set with the app's.
+  // The app is the source of truth for its logs: replace the server's set with the app's. One that's
+  // gone since its last sync was undone, which counts for every device.
+  clearLogged(store.all(), undoneBySync(prev, parsed.loggedKeys));
   const now = new Date().toISOString();
   const logged: Record<string, string> = {};
   for (const k of parsed.loggedKeys) logged[k] = prev?.logged[k] ?? now;
@@ -123,13 +126,13 @@ app.put('/api/devices', auth, async (req, res) => {
   res.json({ ok: true, pushGone: Boolean(record.pushGone) });
 });
 
-/** Mark a dose as logged (taken or skipped) so escalations stop. */
+/** Mark a dose as logged (taken or skipped) so alerts stop on every device, or undo that. */
 app.post('/api/devices/:id/logs', auth, async (req, res) => {
   const device = isDeviceId(req.params.id) ? store.get(req.params.id) : undefined;
   if (!device) return res.status(404).json({ error: 'unknown device' });
   const { key, logged } = req.body ?? {};
   if (typeof key !== 'string' || key.length > 100) return res.status(400).json({ error: 'invalid key' });
-  if (logged === false) delete device.logged[key];
+  if (logged === false) clearLogged(store.all(), [key]);
   else device.logged[key] = new Date().toISOString();
   device.lastSeenAt = new Date().toISOString();
   await store.save();
@@ -212,8 +215,35 @@ async function heartbeat(now: number) {
   );
 }
 
-/** Doses whose due-time reminder already went to WhatsApp. */
-const dueOnWhatsApp = new Map<string, number>();
+/** Replaced phones that are being kept quiet, to log each change once. */
+const retired = new Set<string>();
+
+function checkRetired(device: DeviceRecord): boolean {
+  const now = isRetired(device, store.all());
+  if (now !== retired.has(device.deviceId)) {
+    const id = device.deviceId.slice(0, 6);
+    console.log(now ? `${id}… was replaced by a newer device; sending nothing for it.` : `${id}… is active again.`);
+    if (now) retired.add(device.deviceId);
+    else retired.delete(device.deviceId);
+  }
+  return now;
+}
+
+/** Send a dose alert to WhatsApp, once in total even if several devices have the dose. */
+async function alertOnWhatsApp(message: PushMessage, now: number) {
+  const sent = store.whatsAppSent();
+  const key = alertKey(message);
+  if (!claimAlert(sent, key, now)) return;
+  // Before sending, so a restart in between can't send it twice.
+  await store.save();
+  try {
+    await sendWhatsApp(whatsApp, whatsAppText(message));
+  } catch (e) {
+    // Let another device with this dose try.
+    delete sent[key];
+    console.error('WhatsApp alert failed', e instanceof Error ? e.message : e);
+  }
+}
 
 let ticking = false;
 async function tick() {
@@ -223,6 +253,7 @@ async function tick() {
     const now = Date.now();
     let changed = false;
     for (const device of store.all()) {
+      if (checkRetired(device)) continue;
       const silent = silentPhoneAlert(device, now, silentAlertMs);
       if (silent) {
         changed = true;
@@ -233,20 +264,13 @@ async function tick() {
           console.error('WhatsApp alert failed', e instanceof Error ? e.message : e),
         );
       }
-      const outgoing = collectDue(device, now, silentNoteMs);
+      const outgoing = collectDue(device, now, silentNoteMs, loggedAnywhere(store.all()));
       // Save before sending, so a restart in between can't send a due reminder twice.
       if (outgoing.some((o) => o.message.kind === 'due')) await store.save();
       for (const { message } of outgoing) {
         changed = true;
         const pushed = (await send(device, message)).ok;
-        if (
-          wantsWhatsApp(whatsApp, message, !pushed) &&
-          (message.kind !== 'due' || claimDue(dueOnWhatsApp, message.doseKey, now))
-        ) {
-          await sendWhatsApp(whatsApp, whatsAppText(message)).catch((e) =>
-            console.error('WhatsApp alert failed', e instanceof Error ? e.message : e),
-          );
-        }
+        if (wantsWhatsApp(whatsApp, message, !pushed)) await alertOnWhatsApp(message, now);
       }
     }
     if (changed) await store.save();

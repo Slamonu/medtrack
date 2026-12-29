@@ -58,17 +58,6 @@ export function wantsWhatsApp(cfg: WhatsAppConfig, msg: PushMessage, pushFailed:
   return pushFailed || msg.level >= cfg.fromLevel;
 }
 
-/**
- * True the first time it's called for a dose. The device's own state already prevents repeats; this
- * covers what that can't see, such as two devices with the same dose or a device registering again.
- */
-export function claimDue(sent: Map<string, number>, doseKey: string, now: number): boolean {
-  for (const [key, at] of sent) if (now - at > 24 * 60 * 60_000) sent.delete(key);
-  if (sent.has(doseKey)) return false;
-  sent.set(doseKey, now);
-  return true;
-}
-
 export function whatsAppText(msg: PushMessage): string {
   return `MedTrack: ${msg.title}. ${msg.body}`;
 }

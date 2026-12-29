@@ -24,6 +24,8 @@ export function collectDue(
   device: DeviceRecord,
   now: number,
   silentAfterMs: number = DEFAULT_SILENT_NOTE_MS,
+  /** Doses logged on any device; this device's own logs always count. */
+  loggedElsewhere: ReadonlySet<string> = new Set(),
 ): Outgoing[] {
   const out: Outgoing[] = [];
   const seen = lastSeen(device);
@@ -39,7 +41,8 @@ export function collectDue(
   for (const dose of dosesBetween(device.schedule, from, now, device.timezone)) {
     const item = byId.get(dose.medId)!;
     const state = device.notified[dose.key];
-    const action = nextAction(dose, item, device.settings, state, now, dose.key in device.logged);
+    const logged = dose.key in device.logged || loggedElsewhere.has(dose.key);
+    const action = nextAction(dose, item, device.settings, state, now, logged);
     if (!action) continue;
 
     const name = item.label ?? 'your medication';

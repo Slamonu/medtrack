@@ -29,6 +29,8 @@ export interface DeviceRecord {
 interface StoreShape {
   version: 1;
   devices: Record<string, DeviceRecord>;
+  /** WhatsApp alerts already sent (see alertKey) and when, so two devices don't both send one. Missing in older files. */
+  whatsAppSent?: Record<string, number>;
 }
 
 /**
@@ -55,6 +57,10 @@ export class Store {
 
   all(): DeviceRecord[] {
     return Object.values(this.data.devices);
+  }
+
+  whatsAppSent(): Record<string, number> {
+    return (this.data.whatsAppSent ??= {});
   }
 
   put(record: DeviceRecord): Promise<void> {

@@ -116,7 +116,7 @@ Set `ALLOWED_ORIGINS` to your app's URL, and consider setting `ACCESS_TOKEN` (th
 
 1. When you change medications, logs or settings, the app sends the server: a push subscription, your time zone, the reminder settings, each active medication's times/days/dates (names only if you opt in), and which recent doses are already logged.
 2. Every minute the server lists doses from the recent past, skips any that are logged, and sends the next notification that's due according to the rules in [`shared/src/escalation.ts`](shared/src/escalation.ts).
-3. Logging a dose in the app or with the notification's **Mark as taken** button tells the server, which stops further alerts for that dose.
+3. Logging a dose in the app or with the notification's **Mark as taken** button tells the server, which stops further alerts for that dose on all your devices. A replaced phone whose registration has expired goes quiet (see [docs/hosting.md](docs/hosting.md#more-than-one-device-or-a-new-phone)).
 4. Push registrations can expire. The server remembers when the push service says one is dead, and the app checks when it opens or comes back into view: it registers again if notifications are still allowed. If it can't, Today and Settings say **Reminders not working** and why.
 
 Times are wall-clock times in your device's time zone, so daylight saving changes are handled.
@@ -128,7 +128,7 @@ Times are wall-clock times in your device's time zone, so daylight saving change
 | `GET` | `/api/health` | | Health check |
 | `GET` | `/api/vapid-public-key` | | Public key for subscribing |
 | `PUT` | `/api/devices` | schedule sync payload | Register/update a device. Answers `{ ok, pushGone }`; `pushGone` means the app must subscribe again |
-| `POST` | `/api/devices/:id/logs` | `{ key, logged }` | Mark a dose logged/unlogged |
+| `POST` | `/api/devices/:id/logs` | `{ key, logged }` | Mark a dose logged, or undo it on every device |
 | `PUT` | `/api/devices/:id/backup` | `{ timezone, data }` | Save the app's full export as today's backup |
 | `POST` | `/api/devices/:id/test` | | Send a test notification. On failure answers `{ ok, code, error }`: `push-gone` (410) or `push-refused` (502, with `pushStatus`) |
 | `DELETE` | `/api/devices/:id` | | Forget a device |
