@@ -5,7 +5,9 @@ import { exportAll, importAll, importedReminderSettings, saveSettings, wipeAll, 
 import { disablePush, enablePush, pushSupport, sendTest, sendWhatsAppTest } from '../push';
 import { reminderHealth } from '../registration';
 import { useAppData } from '../store';
-import { versionLabel } from '../version';
+
+/** The version in the main package.json, filled in at build time (see vite.config.ts). */
+declare const __APP_VERSION__: string;
 
 export function SettingsView() {
   const { settings, syncStatus, backupStatus, refresh } = useAppData();
@@ -140,7 +142,7 @@ export function SettingsView() {
       <header className="page-header">
         <div className="page-title">
           <h1>Settings</h1>
-          <p className="muted small">{versionLabel()}</p>
+          <p className="muted small">Version {__APP_VERSION__}</p>
         </div>
       </header>
 

@@ -1,16 +1,15 @@
-import { fileURLToPath } from 'node:url';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
-import { readBuildInfo } from './build-info';
+import { version } from '../package.json';
 
 // BASE_PATH lets you deploy under a sub-path, e.g. GitHub Pages: BASE_PATH=/medtrack/
 const base = process.env.BASE_PATH ?? '/';
 
 export default defineConfig({
   base,
-  // Shown in Settings (see src/version.ts).
-  define: { __BUILD_INFO__: JSON.stringify(readBuildInfo(fileURLToPath(new URL('..', import.meta.url)))) },
+  // Shown in Settings. Set at build time, so it's the version this device is running.
+  define: { __APP_VERSION__: JSON.stringify(version) },
   plugins: [
     react(),
     VitePWA({

@@ -1,7 +1,7 @@
 {
   "name": "medtrack",
   "private": true,
-  "version": "0.2.0",
+  "version": "1.1.1",
   "description": "Mobile-first PWA for personal medication tracking with escalation reminders.",
   "license": "MIT",
   "workspaces": ["shared", "web", "server"],
