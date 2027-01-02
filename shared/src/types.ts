@@ -9,6 +9,11 @@ export interface Medication {
   times: string[];
   /** Days of week the medication is taken (0 = Sunday … 6 = Saturday). Empty = every day. */
   days: number[];
+  /**
+   * Take it every N days (2 = every other day), counted from startDate, which is a dose day.
+   * Replaces `days`. Missing = by weekday.
+   */
+  intervalDays?: number;
   /** First day (YYYY-MM-DD, local) the schedule applies. */
   startDate: string;
   /** Optional last day (YYYY-MM-DD, local), inclusive. */
@@ -58,6 +63,7 @@ export interface ServerScheduleItem {
   label?: string;
   times: string[];
   days: number[];
+  intervalDays?: number;
   startDate: string;
   endDate?: string;
   graceMinutes?: number;

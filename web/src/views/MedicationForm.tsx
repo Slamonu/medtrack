@@ -1,6 +1,13 @@
 import { useState, type FormEvent } from 'react';
-import { isValidTime, type Medication } from '@medtrack/shared';
-import { today, WEEKDAYS } from '../dates';
+import { isValidDate, isValidInterval, isValidTime, nextDoseDates, type Medication } from '@medtrack/shared';
+import { formatDate, today, WEEKDAYS } from '../dates';
+
+type Repeat = 'weekdays' | 'other-day' | 'interval';
+const REPEATS: [Repeat, string][] = [
+  ['weekdays', 'Certain weekdays'],
+  ['other-day', 'Every other day'],
+  ['interval', 'Every few days'],
+];
 
 interface Props {
   initial?: Medication;
@@ -15,11 +22,23 @@ export function MedicationForm({ initial, onSave, onCancel, onDelete }: Props) {
   const [notes, setNotes] = useState(initial?.notes ?? '');
   const [times, setTimes] = useState<string[]>(initial?.times ?? ['08:00']);
   const [days, setDays] = useState<number[]>(initial?.days ?? []);
+  const [repeat, setRepeat] = useState<Repeat>(
+    initial?.intervalDays === undefined ? 'weekdays' : initial.intervalDays === 2 ? 'other-day' : 'interval',
+  );
+  const [every, setEvery] = useState(String(initial?.intervalDays ?? 3));
   const [startDate, setStartDate] = useState(initial?.startDate ?? today());
   const [endDate, setEndDate] = useState(initial?.endDate ?? '');
   const [grace, setGrace] = useState(initial?.graceMinutes?.toString() ?? '');
   const [active, setActive] = useState(initial?.active ?? true);
   const [error, setError] = useState('');
+
+  const intervalDays = repeat === 'weekdays' ? undefined : repeat === 'other-day' ? 2 : Number(every);
+  const intervalOk = intervalDays === undefined || isValidInterval(intervalDays);
+  // The date is empty or incomplete while it's being typed.
+  const preview =
+    intervalDays !== undefined && intervalOk && isValidDate(startDate)
+      ? nextDoseDates({ days: [], intervalDays, startDate, endDate: endDate || undefined }, today(), 4)
+      : undefined;
 
   function submit(e: FormEvent) {
     e.preventDefault();
@@ -27,6 +46,7 @@ export function MedicationForm({ initial, onSave, onCancel, onDelete }: Props) {
     if (!name.trim()) return setError('Give the medication a name.');
     if (cleanTimes.length === 0 || !cleanTimes.every(isValidTime)) return setError('Add at least one valid time.');
     if (endDate && endDate < startDate) return setError('End date is before the start date.');
+    if (!intervalOk) return setError('“Every … days” must be a whole number from 2 to 365.');
     const g = grace.trim() === '' ? undefined : Number(grace);
     if (g !== undefined && (!Number.isInteger(g) || g < 0 || g > 1440)) return setError('Grace period must be 0–1440 minutes.');
     onSave({
@@ -36,7 +56,8 @@ export function MedicationForm({ initial, onSave, onCancel, onDelete }: Props) {
       dosage: dosage.trim(),
       notes: notes.trim() || undefined,
       times: cleanTimes,
-      days: days.length === 7 ? [] : [...days].sort(),
+      days: intervalDays !== undefined || days.length === 7 ? [] : [...days].sort(),
+      intervalDays,
       startDate,
       endDate: endDate || undefined,
       graceMinutes: g,
@@ -85,6 +106,21 @@ export function MedicationForm({ initial, onSave, onCancel, onDelete }: Props) {
       <fieldset>
         <legend>Days</legend>
         <div className="chips">
+          {REPEATS.map(([value, label]) => (
+            <button type="button" key={value} className={`chip ${repeat === value ? 'on' : ''}`}
+              aria-pressed={repeat === value} onClick={() => setRepeat(value)}>
+              {label}
+            </button>
+          ))}
+        </div>
+        {repeat === 'interval' && (
+          <label>
+            Days from one dose to the next
+            <input type="number" inputMode="numeric" min={2} max={365} value={every} onChange={(e) => setEvery(e.target.value)} />
+          </label>
+        )}
+        {repeat === 'weekdays' ? (<>
+        <div className="chips">
           {WEEKDAYS.map((label, d) => (
             <button
               type="button"
@@ -98,11 +134,20 @@ export function MedicationForm({ initial, onSave, onCancel, onDelete }: Props) {
           ))}
         </div>
         <p className="muted small">{days.length === 0 || days.length === 7 ? 'Every day' : 'Only on the selected days'}</p>
+        </>) : (
+          <p className="muted small" role="status">
+            {!preview
+              ? 'Counted from the first dose day below.'
+              : preview.length === 0
+                ? 'No doses left before the end date.'
+                : `Next dose days: ${preview.map((d) => formatDate(d, { weekday: 'short', month: 'short', day: 'numeric' })).join(' · ')}. Wrong days? Change the first dose day below. A missed dose doesn’t move the next ones.`}
+          </p>
+        )}
       </fieldset>
 
       <div className="grid-2">
         <label>
-          Start date
+          {repeat === 'weekdays' ? 'Start date' : 'First dose day'}
           <input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} required />
         </label>
         <label>

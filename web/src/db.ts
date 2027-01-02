@@ -2,6 +2,7 @@ import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import {
   ackLogs,
   DEFAULT_REMINDER_SETTINGS,
+  isValidInterval,
   queueLog,
   type PendingLogs,
   type DoseLog,
@@ -196,10 +197,19 @@ export async function exportAll(): Promise<ExportFile> {
   };
 }
 
-export async function importAll(data: ExportFile) {
+/** Throws if a file can't be imported, before anything is changed. */
+export function checkImport(data: ExportFile): void {
   if (data?.app !== 'medtrack' || !Array.isArray(data.medications) || !Array.isArray(data.logs)) {
     throw new Error('This file is not a MedTrack export.');
   }
+  // Importing it anyway would show and remind on the wrong days.
+  if (data.medications.some((m) => m.intervalDays !== undefined && !isValidInterval(m.intervalDays))) {
+    throw new Error('This file has a medication with an invalid “every … days” schedule, so nothing was imported.');
+  }
+}
+
+export async function importAll(data: ExportFile) {
+  checkImport(data);
   const d = await db();
   const tx = d.transaction(['meds', 'logs'], 'readwrite');
   for (const m of data.medications) await tx.objectStore('meds').put(m);

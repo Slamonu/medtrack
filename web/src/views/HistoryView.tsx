@@ -4,7 +4,7 @@ import { HISTORY_DAYS, useAppData } from '../store';
 
 /**
  * Note: past days are reconstructed from the *current* schedule plus the dose log, so
- * editing a medication's times changes how earlier days are displayed. Logged doses are never lost.
+ * editing a medication's times, days or first dose day changes how earlier days are displayed. Logged doses are never lost.
  */
 export function HistoryView() {
   const { meds, logs } = useAppData();

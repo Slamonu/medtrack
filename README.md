@@ -8,7 +8,7 @@ Works on phones (installable to the Home Screen) and in desktop browsers.
 
 ## Features
 
-- **Schedule**: add medications with dose, one or more times per day, specific weekdays, start/end dates, and an optional per-medication grace period. Pause a medication without deleting it.
+- **Schedule**: add medications with dose, one or more times per day, specific weekdays or every other day (or every *N* days, counted from the first dose day), start/end dates, and an optional per-medication grace period. Pause a medication without deleting it.
 - **Today view**: each dose shows as upcoming, due, overdue, taken or skipped. One tap to take or skip, and undo.
 - **History**: last 30 days with an adherence percentage.
 - **Escalation reminders** via Web Push, delivered even when the app is closed:

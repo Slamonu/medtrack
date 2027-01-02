@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { Medication } from '@medtrack/shared';
 import { deleteMed, putMed } from '../db';
-import { formatTime, WEEKDAYS } from '../dates';
+import { formatDays, formatTime } from '../dates';
 import { useAppData } from '../store';
 import { MedicationForm } from './MedicationForm';
 
@@ -55,8 +55,7 @@ export function MedicationsView() {
                 </div>
                 <div className="muted small">{m.dosage}</div>
                 <div className="small">
-                  {m.times.map(formatTime).join(', ')} ·{' '}
-                  {m.days.length === 0 || m.days.length === 7 ? 'Every day' : m.days.map((d) => WEEKDAYS[d]).join(', ')}
+                  {m.times.map(formatTime).join(', ')} · {formatDays(m)}
                 </div>
               </button>
             </li>

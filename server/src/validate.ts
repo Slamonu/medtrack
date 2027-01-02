@@ -1,5 +1,6 @@
 import {
   isValidDate,
+  isValidInterval,
   isValidTime,
   normalizeWhatsAppNumber,
   type ReminderSettings,
@@ -38,12 +39,13 @@ function parseSettings(v: unknown): ReminderSettings | null {
 
 function parseItem(v: unknown): ServerScheduleItem | null {
   if (!isObj(v)) return null;
-  const { id, label, times, days, startDate, endDate, graceMinutes } = v;
+  const { id, label, times, days, intervalDays, startDate, endDate, graceMinutes } = v;
   if (!str(id, 64) || !id) return null;
   if (label !== undefined && !str(label, 100)) return null;
   if (!Array.isArray(times) || times.length > 24 || !times.every((t) => str(t, 5) && isValidTime(t)))
     return null;
   if (!Array.isArray(days) || !days.every((d) => int(d, 0, 6))) return null;
+  if (intervalDays !== undefined && !isValidInterval(intervalDays)) return null;
   if (!str(startDate, 10) || !isValidDate(startDate)) return null;
   if (endDate !== undefined && (!str(endDate, 10) || !isValidDate(endDate))) return null;
   if (graceMinutes !== undefined && !int(graceMinutes, 0, 24 * 60)) return null;
@@ -52,6 +54,7 @@ function parseItem(v: unknown): ServerScheduleItem | null {
     label: label as string | undefined,
     times: times as string[],
     days: days as number[],
+    intervalDays,
     startDate,
     endDate: endDate as string | undefined,
     graceMinutes: graceMinutes as number | undefined,

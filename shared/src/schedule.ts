@@ -81,15 +81,43 @@ function weekday(date: string): number {
   return new Date(Date.UTC(y, m - 1, d)).getUTCDay();
 }
 
-type Schedulable = Pick<Medication, 'id' | 'times' | 'days' | 'startDate' | 'endDate'> & {
-  active?: boolean;
-};
+/** Calendar days from one date to another. Uses UTC days, which are always 24 h, so clock changes don't matter. */
+function daysBetween(from: string, to: string): number {
+  const utc = (date: string) => {
+    const [y, m, d] = date.split('-').map(Number);
+    return Date.UTC(y, m - 1, d);
+  };
+  return (utc(to) - utc(from)) / 86_400_000;
+}
 
-export function isScheduledOn(item: Schedulable, date: string): boolean {
+/** Is this a usable `intervalDays`? Every day (1) is what an empty `days` is for. */
+export function isValidInterval(n: unknown): n is number {
+  return Number.isInteger(n) && (n as number) >= 2 && (n as number) <= 365;
+}
+
+type DayRule = Pick<Medication, 'days' | 'intervalDays' | 'startDate' | 'endDate'> & { active?: boolean };
+type Schedulable = DayRule & Pick<Medication, 'id' | 'times'>;
+
+/** The one place that decides whether a medication is due on a date, for the app and the server. */
+export function isScheduledOn(item: DayRule, date: string): boolean {
   if (item.active === false) return false;
   if (date < item.startDate) return false;
   if (item.endDate && date > item.endDate) return false;
+  // Fixed to the calendar: a missed or late dose doesn't move the next ones.
+  if (item.intervalDays !== undefined) return daysBetween(item.startDate, date) % item.intervalDays === 0;
   return item.days.length === 0 || item.days.includes(weekday(date));
+}
+
+/** The first `count` dose dates on or after `from`. */
+export function nextDoseDates(item: DayRule, from: string, count: number): string[] {
+  const out: string[] = [];
+  let date = from > item.startDate ? from : item.startDate;
+  // Long enough for any rule: a week for weekdays, else the interval.
+  for (let i = count * Math.max(7, item.intervalDays ?? 0); i > 0 && out.length < count; i--) {
+    if (isScheduledOn(item, date)) out.push(date);
+    date = addDays(date, 1);
+  }
+  return out;
 }
 
 /** All dose instances for one local date, sorted by time. */
@@ -138,6 +166,7 @@ export function toServerSchedule(meds: Medication[], includeNames: boolean): Ser
       label: includeNames ? m.name : undefined,
       times: m.times,
       days: m.days,
+      intervalDays: m.intervalDays,
       startDate: m.startDate,
       endDate: m.endDate,
       graceMinutes: m.graceMinutes,
