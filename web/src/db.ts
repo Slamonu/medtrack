@@ -25,6 +25,11 @@ export interface AppSettings extends ReminderSettings {
   shareNames: boolean;
   /** Send a full copy of the data to the server once a day. Off by default: it includes names and history. */
   autoBackup: boolean;
+  /**
+   * This device's own WhatsApp number for alerts, or '' for the server owner's. Left out of exports:
+   * importing one person's data must not redirect another's alerts.
+   */
+  whatsAppNumber: string;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -35,6 +40,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   accessToken: '',
   shareNames: false,
   autoBackup: false,
+  whatsAppNumber: '',
 };
 
 interface MedDB extends DBSchema {
@@ -172,7 +178,7 @@ export interface ExportFile {
   exportedAt: string;
   medications: Medication[];
   logs: DoseLog[];
-  /** Missing in older exports. Never includes the access token. */
+  /** Missing in older exports. Never includes the access token or the WhatsApp number. */
   settings?: ExportedSettings;
 }
 

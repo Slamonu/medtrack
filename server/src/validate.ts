@@ -1,6 +1,7 @@
 import {
   isValidDate,
   isValidTime,
+  normalizeWhatsAppNumber,
   type ReminderSettings,
   type ServerScheduleItem,
   type SyncPayload,
@@ -82,6 +83,11 @@ export function parseSync(body: unknown): SyncPayload | string {
   }
   if (!Array.isArray(body.loggedKeys) || body.loggedKeys.length > 5000) return 'invalid loggedKeys';
   if (!body.loggedKeys.every((k) => str(k, 100))) return 'invalid loggedKeys';
+  let whatsAppTo: string | undefined;
+  if (body.whatsAppTo !== undefined && body.whatsAppTo !== null) {
+    whatsAppTo = str(body.whatsAppTo, 50) ? normalizeWhatsAppNumber(body.whatsAppTo) : undefined;
+    if (whatsAppTo === undefined) return 'invalid WhatsApp number';
+  }
   return {
     deviceId: body.deviceId,
     subscription: {
@@ -92,5 +98,6 @@ export function parseSync(body: unknown): SyncPayload | string {
     settings,
     schedule,
     loggedKeys: body.loggedKeys as string[],
+    whatsAppTo,
   };
 }

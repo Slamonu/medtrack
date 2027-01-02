@@ -18,6 +18,8 @@ export interface DeviceRecord {
   /** doseKey -> notification state. Pruned after a few days. */
   notified: Record<string, NotifyState>;
   updatedAt: string;
+  /** This device's own WhatsApp number for alerts. Missing: alerts go to the number in server/.env. */
+  whatsAppTo?: string;
   /** Push subscription was rejected as expired; only WhatsApp alerts are sent until the app syncs a new one. */
   pushGone?: boolean;
   /** Last time the phone reached the server (sync, log or ping). Missing on older records: use updatedAt. */

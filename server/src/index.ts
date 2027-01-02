@@ -3,14 +3,15 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import webpush from 'web-push';
-import { localDate, type PushMessage } from '@medtrack/shared';
+import { localDate } from '@medtrack/shared';
+import { WhatsAppAlerts } from './alerts';
 import { BackupError, Backups } from './backup';
-import { alertKey, claimAlert, clearLogged, isRetired, loggedAnywhere, undoneBySync } from './devices';
+import { clearLogged, isRetired, loggedAnywhere, undoneBySync, whatsAppToAfterSync } from './devices';
 import { collectDue, prune, silentPhoneAlert } from './scheduler';
 import { pushFailure, pushGoneAfterSync, testResponse, type PushResult } from './registration';
 import { Store, type DeviceRecord } from './store';
 import { isDeviceId, isTimeZone, parseSync } from './validate';
-import { sendWhatsApp, wantsWhatsApp, whatsAppConfigFromEnv, whatsAppText } from './whatsapp';
+import { wantsWhatsApp, whatsAppConfigFromEnv } from './whatsapp';
 
 const {
   VAPID_PUBLIC_KEY,
@@ -45,6 +46,7 @@ if (whatsApp.provider !== 'none') console.log(`WhatsApp backup alerts on (${what
 
 const store = new Store(DATA_FILE);
 await store.load();
+const whatsAppAlerts = new WhatsAppAlerts(whatsApp, store);
 
 // Backups hold medication names and history, so they need the access token to be set.
 // Nothing touches the drive until a backup arrives: a missing drive can't affect startup or reminders.
@@ -118,6 +120,7 @@ app.put('/api/devices', auth, async (req, res) => {
     updatedAt: now,
     lastSeenAt: now,
     silentAlertAt: prev?.silentAlertAt,
+    whatsAppTo: whatsAppToAfterSync(prev, parsed),
     pushGone: pushGoneAfterSync(prev, parsed.subscription.endpoint) || undefined,
   };
   prune(record, Date.now());
@@ -167,6 +170,14 @@ app.post('/api/devices/:id/test', auth, async (req, res) => {
     body: 'Reminders are working on this device.',
   });
   const { status, body } = testResponse(result);
+  res.status(status).json(body);
+});
+
+/** Send a test WhatsApp alert to the number this device's alerts go to. */
+app.post('/api/devices/:id/whatsapp-test', auth, async (req, res) => {
+  const device = isDeviceId(req.params.id) ? store.get(req.params.id) : undefined;
+  if (!device) return res.status(404).json({ code: 'unknown-device', error: 'unknown device' });
+  const { status, body } = await whatsAppAlerts.test(device);
   res.status(status).json(body);
 });
 
@@ -229,22 +240,6 @@ function checkRetired(device: DeviceRecord): boolean {
   return now;
 }
 
-/** Send a dose alert to WhatsApp, once in total even if several devices have the dose. */
-async function alertOnWhatsApp(message: PushMessage, now: number) {
-  const sent = store.whatsAppSent();
-  const key = alertKey(message);
-  if (!claimAlert(sent, key, now)) return;
-  // Before sending, so a restart in between can't send it twice.
-  await store.save();
-  try {
-    await sendWhatsApp(whatsApp, whatsAppText(message));
-  } catch (e) {
-    // Let another device with this dose try.
-    delete sent[key];
-    console.error('WhatsApp alert failed', e instanceof Error ? e.message : e);
-  }
-}
-
 let ticking = false;
 async function tick() {
   if (ticking) return;
@@ -260,9 +255,7 @@ async function tick() {
         console.warn(`No contact from ${device.deviceId.slice(0, 6)}… for a long time; sending a connection alert.`);
         await send(device, silent);
         // Always on WhatsApp too: if the phone can't reach the server, push may not get through either.
-        await sendWhatsApp(whatsApp, whatsAppText(silent)).catch((e) =>
-          console.error('WhatsApp alert failed', e instanceof Error ? e.message : e),
-        );
+        await whatsAppAlerts.silentPhone(device, silent);
       }
       const outgoing = collectDue(device, now, silentNoteMs, loggedAnywhere(store.all()));
       // Save before sending, so a restart in between can't send a due reminder twice.
@@ -270,7 +263,7 @@ async function tick() {
       for (const { message } of outgoing) {
         changed = true;
         const pushed = (await send(device, message)).ok;
-        if (wantsWhatsApp(whatsApp, message, !pushed)) await alertOnWhatsApp(message, now);
+        if (wantsWhatsApp(whatsApp, message, !pushed)) await whatsAppAlerts.dose(device, message, now);
       }
     }
     if (changed) await store.save();

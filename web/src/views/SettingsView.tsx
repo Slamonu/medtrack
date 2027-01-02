@@ -1,7 +1,8 @@
 import { useState } from 'react';
+import { normalizeWhatsAppNumber } from '@medtrack/shared';
 import { backupNow } from '../backup';
 import { exportAll, importAll, importedReminderSettings, saveSettings, wipeAll, type AppSettings } from '../db';
-import { disablePush, enablePush, pushSupport, sendTest } from '../push';
+import { disablePush, enablePush, pushSupport, sendTest, sendWhatsAppTest } from '../push';
 import { reminderHealth } from '../registration';
 import { useAppData } from '../store';
 
@@ -15,12 +16,12 @@ export function SettingsView() {
 
   const set = <K extends keyof AppSettings>(k: K, v: AppSettings[K]) => setDraft({ ...draft, [k]: v });
 
-  async function run(fn: () => Promise<void>, ok: string) {
+  async function run(fn: () => Promise<string | void>, ok: string) {
     setBusy(true);
     setMsg(null);
     try {
-      await fn();
-      setMsg({ kind: 'ok', text: ok });
+      // A message from fn replaces the usual one.
+      setMsg({ kind: 'ok', text: (await fn()) ?? ok });
     } catch (e) {
       setMsg({ kind: 'error', text: e instanceof Error ? e.message : String(e) });
     } finally {
@@ -28,16 +29,27 @@ export function SettingsView() {
     }
   }
 
+  /** The draft with a clean WhatsApp number. Throws if it isn't valid, before anything is saved or sent. */
+  function checkedDraft(): AppSettings {
+    const whatsAppNumber = normalizeWhatsAppNumber(draft.whatsAppNumber);
+    if (whatsAppNumber === undefined) {
+      throw new Error('The WhatsApp number must start with + and the country code, with 8 to 15 digits in total.');
+    }
+    return { ...draft, whatsAppNumber };
+  }
+
   const save = () =>
     run(async () => {
-      await saveSettings(draft);
+      const next = checkedDraft();
+      await saveSettings(next);
+      setDraft(next);
       await refresh({ sync: true });
     }, 'Settings saved.');
 
   const turnOn = () =>
     run(async () => {
-      await enablePush(draft);
-      const next = { ...draft, pushEnabled: true };
+      const next = { ...checkedDraft(), pushEnabled: true };
+      await enablePush(next);
       await saveSettings(next);
       setDraft(next);
       await refresh();
@@ -46,7 +58,9 @@ export function SettingsView() {
   const turnOff = () =>
     run(async () => {
       await disablePush(draft);
-      const next = { ...draft, pushEnabled: false };
+      // An invalid number mustn't stop reminders from being turned off, or be saved.
+      const whatsAppNumber = normalizeWhatsAppNumber(draft.whatsAppNumber) ?? settings.whatsAppNumber;
+      const next = { ...draft, whatsAppNumber, pushEnabled: false };
       await saveSettings(next);
       setDraft(next);
       await refresh();
@@ -55,8 +69,8 @@ export function SettingsView() {
   // Only turned on once a first backup has worked, so problems show up right away.
   const backupOn = () =>
     run(async () => {
-      await backupNow(draft);
-      const next = { ...draft, autoBackup: true };
+      const next = { ...checkedDraft(), autoBackup: true };
+      await backupNow(next);
       await saveSettings(next);
       setDraft(next);
       await refresh({ sync: true });
@@ -68,6 +82,17 @@ export function SettingsView() {
       setDraft({ ...draft, autoBackup: false });
       await refresh();
     }, 'Daily backups are off. Existing backups were not deleted.');
+
+  const testWhatsApp = () =>
+    run(async () => {
+      if (normalizeWhatsAppNumber(draft.whatsAppNumber) !== settings.whatsAppNumber) {
+        throw new Error('Save settings first, so the test uses the number you entered.');
+      }
+      const { ownNumber } = await sendWhatsAppTest();
+      return ownNumber
+        ? 'WhatsApp test sent to this phone’s number. If it doesn’t arrive in a minute, check the number.'
+        : 'WhatsApp test sent to the server owner’s number, because this phone has no number of its own.';
+    }, 'WhatsApp test sent.');
 
   async function doExport() {
     const blob = new Blob([JSON.stringify(await exportAll(), null, 2)], { type: 'application/json' });
@@ -105,7 +130,7 @@ export function SettingsView() {
       if (settings.pushEnabled) await disablePush(settings).catch(() => undefined);
       await wipeAll();
       await refresh();
-      setDraft({ ...settings, pushEnabled: false, autoBackup: false });
+      setDraft({ ...settings, pushEnabled: false, autoBackup: false, whatsAppNumber: '' });
     }, 'All data deleted from this device.');
   };
 
@@ -160,6 +185,16 @@ export function SettingsView() {
         <input type="checkbox" checked={draft.shareNames} onChange={(e) => set('shareNames', e.target.checked)} />
         Show medication names in notifications (sends names to the server)
       </label>
+      <label>
+        WhatsApp number for this phone's alerts (optional)
+        <input type="tel" value={draft.whatsAppNumber} placeholder="+351 900 000 000" autoComplete="tel"
+          aria-describedby="whatsapp-help" onChange={(e) => set('whatsAppNumber', e.target.value)} />
+      </label>
+      <p id="whatsapp-help" className="muted small">
+        Only used if the server sends WhatsApp alerts and reminders are on. Include the country code. If it's empty,
+        this phone's alerts go to the server owner's number. With a Meta test number, this number must first be on the
+        Meta app's list of allowed recipients.
+      </p>
 
       <div className="form-actions">
         <button className="btn primary" disabled={busy} onClick={save}>Save settings</button>
@@ -174,7 +209,7 @@ export function SettingsView() {
       )}
       {support === 'unsupported' && <p className="notice">This browser doesn't support push notifications.</p>}
       {support === 'supported' && (
-        <div className="form-actions">
+        <div className="form-actions wrap">
           {settings.pushEnabled ? (
             <>
               {health === 'ok' ? (
@@ -188,6 +223,7 @@ export function SettingsView() {
               <button className="btn ghost" disabled={busy} onClick={() => run(() => sendTest(settings), 'Test sent. It should show up as a notification shortly.')}>
                 Send test
               </button>
+              <button className="btn ghost" disabled={busy} onClick={testWhatsApp}>Send WhatsApp test</button>
               <button className="btn ghost" disabled={busy} onClick={turnOff}>Turn off</button>
             </>
           ) : (

@@ -71,6 +71,11 @@ export interface SyncPayload {
   schedule: ServerScheduleItem[];
   /** Dose keys already logged (taken or skipped) in the recent past. */
   loggedKeys: string[];
+  /**
+   * This device's own WhatsApp number for alerts (+ and digits), or '' to use the server owner's.
+   * Older apps don't send it; the server then keeps the number it has.
+   */
+  whatsAppTo?: string;
 }
 
 export interface PushSubscriptionJSONLike {

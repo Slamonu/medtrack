@@ -1,4 +1,5 @@
-import type { PushMessage } from '@medtrack/shared';
+import { createHash } from 'node:crypto';
+import type { PushMessage, SyncPayload } from '@medtrack/shared';
 import { lastSeen } from './scheduler';
 import type { DeviceRecord } from './store';
 
@@ -43,11 +44,27 @@ export function isRetired(device: DeviceRecord, devices: DeviceRecord[]): boolea
   });
 }
 
+/**
+ * The device's own WhatsApp number after a sync. An app too old to send the field can't have cleared
+ * it, so the number stays: dropping it would send this person's alerts to the server owner.
+ */
+export function whatsAppToAfterSync(
+  prev: Pick<DeviceRecord, 'whatsAppTo'> | undefined,
+  payload: Pick<SyncPayload, 'whatsAppTo'>,
+): string | undefined {
+  return (payload.whatsAppTo ?? prev?.whatsAppTo) || undefined;
+}
+
 const CLAIM_MS = 3 * 24 * 60 * 60_000;
 
-/** Identifies one WhatsApp alert, whichever device it's about: the due reminder or one escalation level. */
-export function alertKey(message: Pick<PushMessage, 'kind' | 'doseKey' | 'level'>): string {
-  return `${message.kind}:${message.level}:${message.doseKey}`;
+/**
+ * Identifies one WhatsApp alert, whichever device it's about: the due reminder or one escalation level.
+ * `to` is a device's own number, so two people with the same dose each get theirs. It's hashed, to
+ * keep numbers out of the list of sent alerts.
+ */
+export function alertKey(message: Pick<PushMessage, 'kind' | 'doseKey' | 'level'>, to?: string): string {
+  const key = `${message.kind}:${message.level}:${message.doseKey}`;
+  return to ? `${key}:${createHash('sha256').update(to).digest('hex').slice(0, 16)}` : key;
 }
 
 /** Records the alert and returns true, or returns false if it was already sent. Forgets old ones. */

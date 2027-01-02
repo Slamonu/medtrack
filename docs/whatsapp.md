@@ -7,9 +7,26 @@ When a dose still isn't logged, MedTrack can send a WhatsApp message as well as 
 - From the escalation number set by `WHATSAPP_FROM_LEVEL` (default `1`, the first escalation after the grace period).
 - Straight away for any escalation whose push notification failed.
 - For the reminder at the scheduled time, only if its push notification failed.
-- Once per dose for each of these (the reminder and each escalation), even if several of your devices have the same medication.
+- Once per dose for each of these (the reminder and each escalation), even if several of your devices have the same medication. Two phones with different WhatsApp numbers each get theirs.
+- When the server hasn't heard from the phone for a long time (`PHONE_SILENT_HOURS`).
 
 The message contains the same text as the notification. It uses the medication's name only if you turned on "Show medication names in notifications" in the app. Otherwise it says "your medication".
+
+## Who gets the alerts
+
+By default all alerts go to the number in `server/.env`, the server owner's. If another person uses MedTrack on their own phone with your server, they can get their own alerts instead:
+
+1. With Meta's **test number**, first add their number on **WhatsApp > API Setup**, in the **To** list of allowed recipients. Meta sends them a code to confirm it. A test number can have up to 5 recipients. With your own business number there's no such list.
+2. On their phone, turn on reminders, then enter their number in **Settings > WhatsApp number for this phone's alerts**, with the country code (`+351 …`), and press **Save settings**.
+3. Press **Send WhatsApp test** and check that it arrives on their phone.
+
+All of that phone's alerts then go to that number only. If sending fails, the server logs the error and does **not** try the owner's number, because that would show one person's health information to another.
+
+The number is stored on the phone and on the server. It isn't in exports or backups, so after moving to a new phone **enter it again**: until then, the new phone's alerts go to the server owner.
+
+This needs the Meta provider (option 2). A CallMeBot key only works for the number that requested it, so with CallMeBot a phone with a different number gets no WhatsApp alerts. They're skipped, not sent to the owner, and the server log says so. Its push notifications still work.
+
+## Providers
 
 Pick **one** provider.
 
@@ -30,7 +47,7 @@ A free service that sends WhatsApp messages **to your own number**. Good for per
    ```
 5. `cd server && npm run whatsapp:test`, then `sudo systemctl restart medtrack`.
 
-Caveats: CallMeBot is a small third-party service with no uptime guarantee, and it sees the message text. It can only message the number that registered, so it can't alert a caregiver. Keep push notifications on as the main channel.
+Caveats: CallMeBot is a small third-party service with no uptime guarantee, and it sees the message text. It can only message the number that registered, so it can't alert a caregiver or another person's phone. Keep push notifications on as the main channel.
 
 ## Option 2: WhatsApp Cloud API (official Meta API)
 
@@ -63,7 +80,7 @@ The official route. It's more reliable, but setup takes longer and messages cost
      It answers `{"success":true}`.
   7. `cd server && npm run whatsapp:test`, then `sudo systemctl restart medtrack`.
 
-This route can also message a caregiver's number (add theirs as `META_WA_TO`).
+This route can also message a caregiver's number (add theirs as `META_WA_TO`), and send each phone's alerts to its own number (see [Who gets the alerts](#who-gets-the-alerts)).
 
 ## Why not Twilio?
 

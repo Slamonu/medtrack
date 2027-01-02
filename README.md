@@ -16,8 +16,8 @@ Works on phones (installable to the Home Screen) and in desktop browsers.
   2. an alert once the **grace period** passes without the dose being logged,
   3. repeated every *N* minutes up to a maximum you choose.
   Escalation alerts stay on screen until handled, vibrate insistently on Android, and have a **Mark as taken** button.
-- **WhatsApp backup alerts** (optional): escalations, and any reminder whose push notification failed, can also go to WhatsApp, via the free CallMeBot service or Meta's official Cloud API. See [docs/whatsapp.md](docs/whatsapp.md).
-- **Private by default**: medications and history live only in your browser (IndexedDB). The reminder server only receives dose *times* and an opaque id per medication. Names are sent only if you tick "Show medication names in notifications" or turn on daily backups.
+- **WhatsApp backup alerts** (optional): escalations, and any reminder whose push notification failed, can also go to WhatsApp, via the free CallMeBot service or Meta's official Cloud API. With Meta, each phone can have its own number, so two people can share a server. See [docs/whatsapp.md](docs/whatsapp.md).
+- **Private by default**: medications and history live only in your browser (IndexedDB). The reminder server only receives dose *times* and an opaque id per medication. Names are sent only if you tick "Show medication names in notifications" or turn on daily backups, and a WhatsApp number only if you enter one.
 - Export/import a JSON backup, and delete everything from Settings.
 - **Daily backups** (optional): the app sends a full copy to your server, which keeps 7 days, 4 weeks and 12 months on a separate drive. See [docs/hosting.md](docs/hosting.md#backups).
 - Offline-capable, light and dark mode, no data or accounts hardcoded anywhere.
@@ -131,6 +131,7 @@ Times are wall-clock times in your device's time zone, so daylight saving change
 | `POST` | `/api/devices/:id/logs` | `{ key, logged }` | Mark a dose logged, or undo it on every device |
 | `PUT` | `/api/devices/:id/backup` | `{ timezone, data }` | Save the app's full export as today's backup |
 | `POST` | `/api/devices/:id/test` | | Send a test notification. On failure answers `{ ok, code, error }`: `push-gone` (410) or `push-refused` (502, with `pushStatus`) |
+| `POST` | `/api/devices/:id/whatsapp-test` | | Send a test WhatsApp alert to the number this device's alerts go to. Answers `{ ok, ownNumber }`, or `{ ok, code, error }` on failure |
 | `DELETE` | `/api/devices/:id` | | Forget a device |
 
 ## Project structure

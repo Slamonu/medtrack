@@ -96,7 +96,7 @@ The server notes the last time the phone reached it (a sync, a logged dose, or a
 If you import your data on a second device, both have the same medications:
 
 - A dose logged on any device stops the alerts on all of them, and undoing it brings them back. The other app's own screen and history don't change.
-- Notifications go to each device. Each WhatsApp alert is sent once in total.
+- Notifications go to each device. Each WhatsApp alert is sent once per WhatsApp number, so once in total unless a device has [its own number](whatsapp.md#who-gets-the-alerts).
 - An old phone whose notification registration has expired is kept quiet once a newer device with one of the same medications has been in touch since. The server log says so. It becomes active again if you turn its reminders back on, or open MedTrack on it while they're still on.
 
 ## Backups

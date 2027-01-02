@@ -48,6 +48,18 @@ export function whatsAppConfigFromEnv(env: NodeJS.ProcessEnv): WhatsAppConfig {
   return { provider: 'none' };
 }
 
+const digits = (phone: string) => phone.replace(/\D/g, '');
+
+/**
+ * The digits of a device's own number, or undefined if its alerts go to the number in server/.env
+ * (it has none of its own, or it's the same one).
+ */
+export function ownRecipient(cfg: WhatsAppConfig, own: string | undefined): string | undefined {
+  if (!own || cfg.provider === 'none') return undefined;
+  const to = digits(own);
+  return to === digits(cfg.provider === 'meta' ? cfg.to : cfg.phone) ? undefined : to;
+}
+
 /** Should this message also go to WhatsApp? */
 export function wantsWhatsApp(cfg: WhatsAppConfig, msg: PushMessage, pushFailed: boolean): boolean {
   if (cfg.provider === 'none') return false;
@@ -80,7 +92,8 @@ export function metaTemplateParam(text: string): string {
 const META_HINTS: Record<number, string> = {
   190: 'the access token is invalid or expired; use a permanent system user token',
   100: 'a request parameter is wrong; often META_WA_PHONE_NUMBER_ID (use the phone number ID, not the phone number)',
-  131030: 'your number is not in the test number\'s allowed recipient list; add it in the Meta app (WhatsApp > API Setup)',
+  131026: 'the message can\'t be delivered to this number; check the number and that it has WhatsApp',
+  131030: 'this number is not in the test number\'s allowed recipient list; add it in the Meta app (WhatsApp > API Setup)',
   133010: 'the business phone number is not registered with the Cloud API yet; see docs/whatsapp.md (register the number)',
   132000: 'the template has a different number of {{n}} variables than MedTrack sends (it sends one)',
   132001: 'no template with this name and language; check META_WA_TEMPLATE and META_WA_LANGUAGE',
@@ -88,21 +101,41 @@ const META_HINTS: Record<number, string> = {
   131042: 'a payment problem on the Meta business account',
 };
 
-function metaError(status: number, body: string): Error {
+/** `message` is for the server log, `userMessage` for the person using the app. */
+export class WhatsAppError extends Error {
+  constructor(message: string, readonly userMessage: string) {
+    super(message);
+  }
+}
+
+function metaError(status: number, body: string, to: string): WhatsAppError {
   let code: number | undefined;
   try {
     code = (JSON.parse(body) as { error?: { code?: number } }).error?.code;
   } catch {
     // not JSON
   }
-  const hint = code !== undefined && META_HINTS[code] ? ` Hint: ${META_HINTS[code]}.` : '';
-  return new Error(`WhatsApp Cloud API failed (${status}${code ? `, code ${code}` : ''}): ${body.slice(0, 300)}${hint}`);
+  const hint = code !== undefined ? META_HINTS[code] : undefined;
+  const where = `${status}${code ? `, code ${code}` : ''}`;
+  // Meta may repeat the recipient in its answer: keep it out of the log.
+  const safeBody = body.replaceAll(digits(to) || to, '[number]').slice(0, 300);
+  return new WhatsAppError(
+    `WhatsApp Cloud API failed (${where}): ${safeBody}${hint ? ` Hint: ${hint}.` : ''}`,
+    hint ? `WhatsApp refused the message: ${hint} (${where})` : `WhatsApp refused the message (${where})`,
+  );
 }
 
 type Fetch = typeof fetch;
 
-export async function sendWhatsApp(cfg: WhatsAppConfig, text: string, fetchImpl: Fetch = fetch): Promise<void> {
+/** `to` replaces the number in server/.env (see ownRecipient). Only the Cloud API can do that. */
+export async function sendWhatsApp(
+  cfg: WhatsAppConfig,
+  text: string,
+  fetchImpl: Fetch = fetch,
+  to?: string,
+): Promise<void> {
   if (cfg.provider === 'none') return;
+  if (cfg.provider === 'callmebot' && to) throw new Error('CallMeBot can only message CALLMEBOT_PHONE');
   const signal = AbortSignal.timeout(15_000);
   if (cfg.provider === 'callmebot') {
     const url = new URL('https://api.callmebot.com/whatsapp.php');
@@ -113,7 +146,10 @@ export async function sendWhatsApp(cfg: WhatsAppConfig, text: string, fetchImpl:
     const body = await res.text();
     // CallMeBot answers 200 with an HTML page; failures mention an error in the text.
     if (!res.ok || /error|invalid|not activated/i.test(body)) {
-      throw new Error(`CallMeBot failed (${res.status}): ${body.replace(/<[^>]+>/g, ' ').trim().slice(0, 200)}`);
+      throw new WhatsAppError(
+        `CallMeBot failed (${res.status}): ${body.replace(/<[^>]+>/g, ' ').trim().slice(0, 200)}`,
+        'CallMeBot refused the message; check CALLMEBOT_PHONE and CALLMEBOT_APIKEY on the server',
+      );
     }
     return;
   }
@@ -125,7 +161,7 @@ export async function sendWhatsApp(cfg: WhatsAppConfig, text: string, fetchImpl:
       headers: { Authorization: `Bearer ${cfg.token}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
         messaging_product: 'whatsapp',
-        to: cfg.to,
+        to: to ?? cfg.to,
         type: 'template',
         template: {
           name: cfg.template,
@@ -135,5 +171,5 @@ export async function sendWhatsApp(cfg: WhatsAppConfig, text: string, fetchImpl:
       }),
     },
   );
-  if (!res.ok) throw metaError(res.status, await res.text());
+  if (!res.ok) throw metaError(res.status, await res.text(), to ?? cfg.to);
 }

@@ -129,6 +129,15 @@ export async function sendTest(settings: AppSettings): Promise<void> {
   await recordSyncEvent({ type: 'push-ok' });
 }
 
+/** Resolves to whether the test went to this device's own number (else to the server owner's). */
+export async function sendWhatsAppTest(): Promise<{ ownNumber: boolean }> {
+  // First, so the server has the number that was just saved.
+  await syncNow();
+  const r = await api(await getSettings(), `/api/devices/${await getDeviceId()}/whatsapp-test`, { method: 'POST' });
+  const body = (await r.json().catch(() => null)) as { ownNumber?: boolean } | null;
+  return { ownNumber: body?.ownNumber === true };
+}
+
 /**
  * Push the current schedule, settings and recent logs to the reminder server, and renew this
  * device's push registration if it's missing or the server says it's dead. Never asks for permission.
@@ -184,6 +193,7 @@ async function sendState(settings: AppSettings, sub: PushSubscription): Promise<
     },
     schedule: toServerSchedule(await getMeds(), settings.shareNames),
     loggedKeys: logs.map((l) => l.key),
+    whatsAppTo: settings.whatsAppNumber,
   };
   const r = await api(settings, '/api/devices', { method: 'PUT', body: JSON.stringify(payload) });
   const body = (await r.json().catch(() => null)) as { pushGone?: boolean } | null;
