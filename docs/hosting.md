@@ -41,7 +41,7 @@ The Pi follows the `main` branch of the GitHub repo by itself. Every 5 minutes a
 3. restarts the server and waits for it to answer `/api/health`,
 4. if **any** step fails, goes back to the version that was running and restarts it, so a bad commit can't take your reminders down. It won't retry that commit, and it updates again on the next push.
 
-So a push to GitHub is live on the Pi within about 5 minutes. `server/.env` and the server's data are never touched by updates.
+So a push to GitHub is live on the Pi within about 5 minutes. `server/.env` and the server's data are never touched by updates. To see which version a phone is running, look under the title in the app's **Settings**: it shows the version number, date and commit. If it's still the old one after an update, close MedTrack and open it again.
 
 ```bash
 journalctl -u medtrack-update -f              # see what the updater did

@@ -5,6 +5,7 @@ import { exportAll, importAll, importedReminderSettings, saveSettings, wipeAll, 
 import { disablePush, enablePush, pushSupport, sendTest, sendWhatsAppTest } from '../push';
 import { reminderHealth } from '../registration';
 import { useAppData } from '../store';
+import { versionLabel } from '../version';
 
 export function SettingsView() {
   const { settings, syncStatus, backupStatus, refresh } = useAppData();
@@ -137,7 +138,10 @@ export function SettingsView() {
   return (
     <section className="form">
       <header className="page-header">
-        <div className="page-title"><h1>Settings</h1></div>
+        <div className="page-title">
+          <h1>Settings</h1>
+          <p className="muted small">{versionLabel()}</p>
+        </div>
       </header>
 
       <h2>Escalation reminders</h2>
